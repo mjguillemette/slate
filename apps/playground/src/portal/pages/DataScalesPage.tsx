@@ -19,16 +19,16 @@ const AXIS_API_ROWS: readonly ApiRow[] = [
   { name: 'nice', type: 'boolean', defaultValue: 'true', description: 'Expand auto domains cleanly to Wilkinson/Heckbert nice tick boundaries.' },
   { name: 'invert', type: 'boolean', defaultValue: 'false', description: 'Reverses axis direction (ideal for depth profiles, latency rankings, or bathymetry).' },
   { name: 'autoScaleOnZoom', type: 'boolean', defaultValue: 'false', description: 'On Y axes: automatically re-fits the Y domain to the visible X window during zoom and pan.' },
-  { name: 'domainClamp', type: 'boolean | readonly [number, number]', defaultValue: 'false', description: 'Prevents users from panning or zooming outside data bounds (true) or explicit [min, max].' },
+  { name: 'domainClamp', type: 'boolean | readonly [number, number]', defaultValue: 'true', description: 'Clamps pan/zoom to data bounds by default (true), explicit [min, max] limits, or false to disable.' },
   { name: 'tickCount / tickValues', type: 'number / readonly number[]', defaultValue: 'auto', description: 'Hint target tick density or supply exact numeric tick values.' },
   { name: 'tickFormat', type: '(value: number | string, index: number) => string', defaultValue: 'scale default', description: 'Custom tick label formatter (also honored automatically by default tooltips & crosshair badges).' },
-  { name: 'tooltipFormat', type: '(value: number | string) => string', defaultValue: 'undefined', description: 'Optional higher-precision formatter dedicated to tooltips and crosshair axis badges.', isNew: true },
+  { name: 'tooltipFormat', type: '(value: number | string) => string', defaultValue: 'undefined', description: 'Optional higher-precision formatter dedicated to tooltips and crosshair axis badges.' },
   { name: 'tickRotation', type: 'number', defaultValue: '0', description: 'Rotate X tick labels in degrees (e.g. -35 or -45 for long labels).' },
-  { name: 'color / tickColor / labelColor', type: 'string', defaultValue: 'theme tokens', description: 'Override axis spine, tick labels, and axis title colors independently.', isNew: true },
-  { name: 'tickSize / fontSize', type: 'number', defaultValue: '4 / theme.fontSize', description: 'Customize tick dash length and tick label typography size.', isNew: true },
-  { name: 'labelTransform', type: "'uppercase' | 'none'", defaultValue: "'uppercase'", description: 'Control whether axis titles render in editorial uppercase or preserve natural casing.', isNew: true },
-  { name: 'grid (ChartConfig.grid)', type: 'boolean | { x?, y?, dashed?, lineDash?, color?, lineWidth?, opacity? }', defaultValue: 'y: true', description: 'Fine-grained gridline visibility, custom dash patterns, stroke color, width, and opacity.', isNew: true },
-  { name: 'plotBorder (ChartConfig)', type: 'boolean | { color?, width? }', defaultValue: 'theme.plotBorder', description: 'Draw a crisp DPR-snapped border box framing the plot area.', isNew: true },
+  { name: 'color / tickColor / labelColor', type: 'string', defaultValue: 'theme tokens', description: 'Override axis spine, tick labels, and axis title colors independently.' },
+  { name: 'tickSize / fontSize', type: 'number', defaultValue: '4 / theme.fontSize', description: 'Customize tick dash length and tick label typography size.' },
+  { name: 'labelTransform', type: "'uppercase' | 'none'", defaultValue: "'uppercase'", description: 'Control whether axis titles render in editorial uppercase or preserve natural casing.' },
+  { name: 'grid (ChartConfig.grid)', type: 'boolean | { x?, y?, dashed?, lineDash?, color?, lineWidth?, opacity? }', defaultValue: 'y: true', description: 'Fine-grained gridline visibility, custom dash patterns, stroke color, width, and opacity.' },
+  { name: 'plotBorder (ChartConfig)', type: 'boolean | { color?, width? }', defaultValue: 'theme.plotBorder', description: 'Draw a crisp DPR-snapped border box framing the plot area.' },
 ];
 
 export function DataScalesPage({
@@ -153,7 +153,7 @@ const columnar = {
 
       <DocExample
         id="axis-grid-styling"
-        kicker="Precision Grid & Axis Styling · NEW"
+        kicker="Precision Grid & Axis Styling"
         title="Custom Grid Dashes, Axis Ink Tokens & Plot Frame Border"
         description="Fine-tune gridline color, lineDash, opacity, plotBorder framing, tickSize, tickRotation, and natural vs. uppercase axis title styling."
         code={`<ChartProvider

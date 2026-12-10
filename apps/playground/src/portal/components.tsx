@@ -272,7 +272,6 @@ export interface ApiRow {
   type: string;
   defaultValue?: string;
   description: string;
-  isNew?: boolean;
   required?: boolean;
 }
 
@@ -333,7 +332,6 @@ export function ApiTable({
                 <td>
                   <code className="prop-name">{row.name}</code>
                   {row.required && <span className="pill-req">REQ</span>}
-                  {row.isNew && <span className="pill-new">NEW</span>}
                 </td>
                 <td>
                   <code className="prop-type">{row.type}</code>
@@ -367,12 +365,12 @@ export function Callout({
   title,
   children,
 }: {
-  kind?: 'note' | 'tip' | 'warning' | 'new';
+  kind?: 'note' | 'tip' | 'warning';
   title?: string;
   children: React.ReactNode;
 }) {
   const defaultTitle =
-    kind === 'tip' ? 'Tip' : kind === 'warning' ? 'Important' : kind === 'new' ? 'Customization Upgrade' : 'Note';
+    kind === 'tip' ? 'Tip' : kind === 'warning' ? 'Important' : 'Note';
   return (
     <div className={`docs-callout callout-${kind}`}>
       <div className="callout-kicker">{title ?? defaultTitle}</div>

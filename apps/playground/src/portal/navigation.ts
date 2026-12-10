@@ -42,7 +42,7 @@ export interface PageMeta {
   title: string;
   shortTitle: string;
   description: string;
-  badge?: 'NEW' | 'GPU' | 'API';
+  badge?: 'GPU' | 'API';
   keywords: string[];
   headings: TocHeading[];
 }
@@ -252,7 +252,6 @@ export const DOC_PAGES: readonly PageMeta[] = [
     group: 'Interactivity',
     title: 'Tooltips & Crosshairs',
     shortTitle: 'Tooltips & Crosshairs',
-    badge: 'NEW',
     description:
       'Nearest, crosshair-x, and exact-point hit modes, live axis crosshair readout badges, series value formatters, stack totals, and pinnable interactive React tooltips.',
     keywords: ['tooltip', 'Tooltip', 'crosshair', 'labels', 'pinnable', 'interactive', 'valueFormatter', 'showTotal', 'placement', 'useHover'],
@@ -267,7 +266,6 @@ export const DOC_PAGES: readonly PageMeta[] = [
     group: 'Interactivity',
     title: 'Legends & Series Isolation',
     shortTitle: 'Legends',
-    badge: 'NEW',
     description:
       'Click-to-toggle, Alt/double-click solo isolation, hover dimming, live hover value readouts, multi-column layouts, virtualized 10k-series search, and custom renderItem.',
     keywords: ['legend', 'Legend', 'ColorScaleLegend', 'solo', 'toggle', 'highlight', 'dimOpacity', 'showHoverValues', 'virtualized', 'renderItem', 'useLegend'],
@@ -310,7 +308,6 @@ export const DOC_PAGES: readonly PageMeta[] = [
     group: 'Customization',
     title: 'Theming, Palettes & Visual Styling',
     shortTitle: 'Theming & Styling',
-    badge: 'NEW',
     description:
       'Six built-in publication themes, createTheme() token builder, curated ink palettes, dynamic itemStyler callbacks, direct dataLabels, and plot borders.',
     keywords: ['theme', 'THEMES', 'createTheme', 'palette', 'PALETTES', 'financial', 'blueprint', 'warm', 'high-contrast', 'light', 'dark', 'itemStyler', 'dataLabels', 'plotBorder'],
@@ -326,7 +323,6 @@ export const DOC_PAGES: readonly PageMeta[] = [
     group: 'Customization',
     title: 'Plugins, CustomLayer & Analytics',
     shortTitle: 'Plugins & CustomLayer',
-    badge: 'NEW',
     description:
       'Built-in OLS regression, SMA/EMA moving average, threshold excursion highlight, error bars, and confidence ribbons — plus custom Canvas 2D plugins and headless slate/core.',
     keywords: ['plugin', 'CustomLayer', 'ChartPlugin', 'beforeData', 'afterData', 'afterOverlay', 'regression', 'ols', 'ema', 'sma', 'movingAverage', 'threshold', 'errorBars', 'confidenceBand', 'rollingStats', 'headless'],

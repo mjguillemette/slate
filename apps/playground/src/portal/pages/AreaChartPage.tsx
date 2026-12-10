@@ -19,14 +19,14 @@ const AREA_API_ROWS: readonly ApiRow[] = [
   { name: 'stackGroup', type: 'string', defaultValue: 'undefined', description: 'Group ID for cumulative vertical stacking across sibling AreaSeries.' },
   { name: 'stackNormalize', type: "'none' | 'percent'", defaultValue: "'none'", description: 'Normalize each stack slice to 0–100% proportional composition.' },
   { name: 'fillOpacity', type: 'number', defaultValue: '0.25', description: 'Base fill alpha for flat fills or default vertical gradients.' },
-  { name: 'gradient', type: 'boolean | { fromOpacity?, toOpacity?, fromColor?, toColor? }', defaultValue: 'true', description: 'Vertical linear fill gradient; pass false for crisp flat editorial fills or an object for custom stops.', isNew: true },
+  { name: 'gradient', type: 'boolean | { fromOpacity?, toOpacity?, fromColor?, toColor? }', defaultValue: 'true', description: 'Vertical linear fill gradient; pass false for crisp flat editorial fills or an object for custom stops.' },
   { name: 'baseline', type: "'zero' | 'min' | number", defaultValue: "'zero'", description: 'Baseline reference when unstacked (zero line, plot bottom, or explicit numeric threshold).' },
   { name: 'curve', type: 'CurveType', defaultValue: "'linear'", description: 'Curve interpolation applied consistently to both upper and lower stack seams.' },
   { name: 'lineWidth', type: 'number', defaultValue: '2', description: 'Top contour stroke width (set 0 for borderless area bands).' },
   { name: 'showPoints', type: 'boolean', defaultValue: 'false', description: 'Render point markers along the upper contour.' },
-  { name: 'pointShape', type: 'ScatterShape', defaultValue: "'circle'", description: 'Marker shape when showPoints is enabled.', isNew: true },
-  { name: 'pointFillColor / pointStrokeColor', type: 'string', defaultValue: 'undefined', description: 'Custom marker fill and stroke colors for hollow rings.', isNew: true },
-  { name: 'dataLabels', type: 'boolean | DataLabelConfig', defaultValue: 'false', description: 'Render formatted data values above each visible area vertex.', isNew: true },
+  { name: 'pointShape', type: 'ScatterShape', defaultValue: "'circle'", description: 'Marker shape when showPoints is enabled.' },
+  { name: 'pointFillColor / pointStrokeColor', type: 'string', defaultValue: 'undefined', description: 'Custom marker fill and stroke colors for hollow rings.' },
+  { name: 'dataLabels', type: 'boolean | DataLabelConfig', defaultValue: 'false', description: 'Render formatted data values above each visible area vertex.' },
 ];
 
 export function AreaChartPage({

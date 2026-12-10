@@ -24,9 +24,9 @@ const BAR_API_ROWS: readonly ApiRow[] = [
   { name: 'barPadding', type: 'number', defaultValue: '0.16', description: 'Inner gap fraction (0..0.9) between adjacent grouped bars.' },
   { name: 'borderRadius', type: 'number', defaultValue: '0', description: 'Corner radius in CSS px on terminal bar caps (0 for Swiss editorial crispness).' },
   { name: 'strokeColor / strokeWidth', type: 'string / number', defaultValue: 'undefined / 1', description: 'Bar outline stroke color and width.' },
-  { name: 'dataLabels', type: 'boolean | DataLabelConfig', defaultValue: 'false', description: 'Direct value labels positioned outside ("auto"/"top") or centered ("inside").', isNew: true },
-  { name: 'itemStyler', type: '(ctx: ItemStylerContext) => ItemStyleOverride | void', defaultValue: 'undefined', description: 'Conditionally override any bar color, opacity, or stroke based on value or category.', isNew: true },
-  { name: 'valueFormatter', type: '(value: number, item?: HoverItem) => string', defaultValue: 'undefined', description: 'Formats bar values uniformly across tooltips, data labels, and live legend readouts.', isNew: true },
+  { name: 'dataLabels', type: 'boolean | DataLabelConfig', defaultValue: 'false', description: 'Direct value labels positioned outside ("auto"/"top") or centered ("inside").' },
+  { name: 'itemStyler', type: '(ctx: ItemStylerContext) => ItemStyleOverride | void', defaultValue: 'undefined', description: 'Conditionally override any bar color, opacity, or stroke based on value or category.' },
+  { name: 'valueFormatter', type: '(value: number, item?: HoverItem) => string', defaultValue: 'undefined', description: 'Formats bar values uniformly across tooltips, data labels, and live legend readouts.' },
 ];
 
 export function BarChartPage({
@@ -232,7 +232,7 @@ export function BarChartPage({
 
       <DocExample
         id="bar-custom"
-        kicker="Conditional Styling · NEW"
+        kicker="Conditional Styling"
         title="Per-Bar itemStyler & Direct Data Labels"
         description="Slide the KPI goal below to dynamically restyle bars exceeding target (emerald), below target (muted cobalt), and negative contractions (vermilion) via itemStyler — mirrored identically in PNG and SVG exports."
         code={`<BarSeries

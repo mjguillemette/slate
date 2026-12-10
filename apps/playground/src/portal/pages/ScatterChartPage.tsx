@@ -23,8 +23,8 @@ const SCATTER_API_ROWS: readonly ApiRow[] = [
   { name: 'sizeRange', type: 'readonly [number, number]', defaultValue: 'undefined', description: 'Maps datum size values linearly onto pixel radius range [minR, maxR].' },
   { name: 'strokeColor', type: 'string', defaultValue: 'undefined', description: 'Outline stroke color around scatter markers.' },
   { name: 'strokeWidth', type: 'number', defaultValue: '1', description: 'Outline stroke width in CSS px.' },
-  { name: 'itemStyler', type: '(ctx: ItemStylerContext) => ItemStyleOverride | void', defaultValue: 'undefined', description: 'Dynamic per-point color, opacity, stroke, and pointRadius callback.', isNew: true },
-  { name: 'dataLabels', type: 'boolean | DataLabelConfig', defaultValue: 'false', description: 'Direct value or metadata labels drawn above scatter markers (up to 100 visible points).', isNew: true },
+  { name: 'itemStyler', type: '(ctx: ItemStylerContext) => ItemStyleOverride | void', defaultValue: 'undefined', description: 'Dynamic per-point color, opacity, stroke, and pointRadius callback.' },
+  { name: 'dataLabels', type: 'boolean | DataLabelConfig', defaultValue: 'false', description: 'Direct value or metadata labels drawn above scatter markers (up to 100 visible points).' },
 ];
 
 export function ScatterChartPage({

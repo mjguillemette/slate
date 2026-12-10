@@ -416,6 +416,22 @@ describe('ChartEngine State Serialization, Undo/Redo & Sync', () => {
     expect(vp.domain.y[1]).toBeLessThan(100); // auto-scaled to visible range!
     expect(callbackDomain).toEqual(vp.domain.x);
     engine.dispose();
+
+    // domainClamp is ON by default (without setting xAxis.domainClamp), and opts out via false
+    const defaultClamped = new ChartEngine({
+      series: [{ id: 's', type: 'line', data: [{ x: 0, y: 0 }, { x: 100, y: 100 }] }],
+    });
+    defaultClamped.zoomTo({ x: [-40, 20] });
+    expect(defaultClamped.getViewportSnapshot().domain.x).toEqual([0, 60]);
+    defaultClamped.dispose();
+
+    const unclamped = new ChartEngine({
+      xAxis: { domainClamp: false },
+      series: [{ id: 's', type: 'line', data: [{ x: 0, y: 0 }, { x: 100, y: 100 }] }],
+    });
+    unclamped.zoomTo({ x: [-40, 20] });
+    expect(unclamped.getViewportSnapshot().domain.x).toEqual([-40, 20]);
+    unclamped.dispose();
   });
 });
 

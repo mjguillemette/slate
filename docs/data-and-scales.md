@@ -89,11 +89,12 @@ Ideal for financial candlesticks/prices and long-horizon telemetry: when users z
 
 ### Domain Clamping (`domainClamp`)
 
-Prevent users from panning past the dataset edges or past custom hard boundaries:
+Enabled by default (`domainClamp = true`) so users cannot pan or zoom past compiled data bounds. Pass an explicit `[min, max]` tuple for custom hard limits, or `domainClamp={false}` to allow unconstrained panning:
 
 ```tsx
-<XAxis domainClamp />                    // Clamp to compiled data extent
+<XAxis />                                // Clamped to compiled data extent by default
 <YAxis domainClamp={[0, 100]} />         // Clamp strictly within [0, 100]
+<XAxis domainClamp={false} />            // Opt out for unconstrained panning/zooming
 ```
 
 ### Explicit Custom Tick Values & Formatters

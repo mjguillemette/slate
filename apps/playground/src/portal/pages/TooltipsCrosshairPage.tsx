@@ -18,13 +18,13 @@ import type { PageId } from '../navigation';
 
 const TIP_API_ROWS: readonly ApiRow[] = [
   { name: 'Chart.tooltipMode', type: "'nearest' | 'x' | 'point' | 'none'", defaultValue: "'nearest'", description: 'Hit-test lookup strategy: closest mark, vertical X-slice crosshair, strict cursor radius, or disabled.' },
-  { name: 'Chart.crosshair', type: 'boolean | CrosshairConfig', defaultValue: 'true', description: 'Configure X/Y crosshair hairlines, custom color/dash, and live axis coordinate pills (labels: true).', isNew: true },
+  { name: 'Chart.crosshair', type: 'boolean | CrosshairConfig', defaultValue: 'true', description: 'Configure X/Y crosshair hairlines, custom color/dash, and live axis coordinate pills (labels: true).' },
   { name: 'Tooltip.interactive', type: 'boolean', defaultValue: 'false', description: 'Allows pointer hover & clicks inside the tooltip DOM without dismissing or panning.' },
   { name: 'Tooltip.pinnable', type: 'boolean', defaultValue: 'false', description: 'Click any data point to lock the tooltip in place (click plot again or press Escape to unpin).' },
-  { name: 'Tooltip.showTotal', type: 'boolean', defaultValue: 'false', description: 'Appends a bold Total summary row across all hovered items (ideal for stacked bars/areas).', isNew: true },
-  { name: 'Tooltip.placement', type: "'auto' | 'top' | 'bottom' | 'left' | 'right'", defaultValue: "'auto'", description: 'Preferred anchor side relative to the datum (auto-flips on container edge collision).', isNew: true },
-  { name: 'Tooltip.valueFormatter', type: '(value: number, item: HoverItem) => string', defaultValue: 'axis / series formatter', description: 'Override Y formatting for every item in the default tooltip.', isNew: true },
-  { name: 'Tooltip.xFormatter', type: '(value: number, item: HoverItem) => string', defaultValue: 'xAxis formatter', description: 'Override header X label formatting in the default tooltip.', isNew: true },
+  { name: 'Tooltip.showTotal', type: 'boolean', defaultValue: 'false', description: 'Appends a bold Total summary row across all hovered items (ideal for stacked bars/areas).' },
+  { name: 'Tooltip.placement', type: "'auto' | 'top' | 'bottom' | 'left' | 'right'", defaultValue: "'auto'", description: 'Preferred anchor side relative to the datum (auto-flips on container edge collision).' },
+  { name: 'Tooltip.valueFormatter', type: '(value: number, item: HoverItem) => string', defaultValue: 'axis / series formatter', description: 'Override Y formatting for every item in the default tooltip.' },
+  { name: 'Tooltip.xFormatter', type: '(value: number, item: HoverItem) => string', defaultValue: 'xAxis formatter', description: 'Override header X label formatting in the default tooltip.' },
   { name: 'Tooltip.render', type: '(ctx: TooltipRenderContext) => React.ReactNode', defaultValue: 'DefaultTooltipContent', description: 'Full custom React renderer receiving nearest, items, pin/unpin, formatX, formatY, and formatYRight.' },
 ];
 
@@ -142,7 +142,7 @@ export function TooltipsCrosshairPage({
     <DocPage pageId="interactivity/tooltips-crosshair" onNavigate={onNavigate}>
       <DocExample
         id="tip-modes"
-        kicker="Crosshair Axis Readouts & Default Tooltip · NEW"
+        kicker="Crosshair Axis Readouts & Default Tooltip"
         title="Tooltip Modes, Axis Crosshair Pills & Stack Totals"
         description="Enable crosshair.labels to stamp exact formatted X and Y coordinate pills directly onto the axis spines (like TradingView / AG Charts), while the default Tooltip inherits your axis tickFormat and computes totals."
         code={`<ChartProvider

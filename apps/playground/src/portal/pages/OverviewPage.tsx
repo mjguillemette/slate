@@ -263,7 +263,7 @@ export function TelemetryOverview({ data }) {
 
       <section id="whats-new" className="doc-section">
         <h2 className="doc-h2">Customization Highlights</h2>
-        <Callout kind="new" title="Expanded Developer Customization API">
+        <Callout kind="tip" title="Developer Customization API">
           Slate includes per-datum <code>itemStyler</code> callbacks, direct <code>dataLabels</code> across bars/lines/areas/scatter/histograms, live <code>crosshair.labels</code> axis readout badges, <code>Legend showHoverValues</code>, 6 built-in themes with <code>createTheme()</code>, custom grid/axis/plot-border tokens, plus built-in <code>createMovingAveragePlugin</code> and <code>createThresholdHighlightPlugin</code>.
         </Callout>
         <div className="controls-row">

@@ -1762,8 +1762,11 @@ export class ChartEngine {
     dataBounds: [number, number],
     scale: Scale
   ): [number, number] {
-    if (!clampSpec) return dom;
-    const [bMin, bMax] = Array.isArray(clampSpec) ? clampSpec : dataBounds;
+    if (clampSpec === false) return dom;
+    const rawBounds = Array.isArray(clampSpec) ? clampSpec : dataBounds;
+    const bMin = Math.min(rawBounds[0], rawBounds[1]);
+    const bMax = Math.max(rawBounds[0], rawBounds[1]);
+    if (!Number.isFinite(bMin) || !Number.isFinite(bMax) || bMin === bMax) return dom;
     if (scale.type === 'log' || scale.type === 'symlog') {
       const tbMin = transformScaleValue(bMin, scale);
       const tbMax = transformScaleValue(bMax, scale);

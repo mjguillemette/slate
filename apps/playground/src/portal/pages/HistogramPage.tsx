@@ -27,8 +27,8 @@ const HIST_API_ROWS: readonly ApiRow[] = [
   { name: 'stackNormalize', type: "'none' | 'percent'", defaultValue: "'none'", description: 'Normalize stacked histogram bins to 100% cohort share.' },
   { name: 'valueRange', type: 'readonly [number, number]', defaultValue: 'auto', description: 'Explicit [min, max] domain bounds for bin calculation.' },
   { name: 'barPadding', type: 'number', defaultValue: '1', description: 'Pixel gap between adjacent histogram bars.' },
-  { name: 'dataLabels', type: 'boolean | DataLabelConfig', defaultValue: 'false', description: 'Show bin counts or formatted values directly above bins wide enough to fit text.', isNew: true },
-  { name: 'itemStyler', type: '(ctx: ItemStylerContext) => ItemStyleOverride | void', defaultValue: 'undefined', description: 'Conditionally style individual bins (e.g. highlight tail quantiles > p95).', isNew: true },
+  { name: 'dataLabels', type: 'boolean | DataLabelConfig', defaultValue: 'false', description: 'Show bin counts or formatted values directly above bins wide enough to fit text.' },
+  { name: 'itemStyler', type: '(ctx: ItemStylerContext) => ItemStyleOverride | void', defaultValue: 'undefined', description: 'Conditionally style individual bins (e.g. highlight tail quantiles > p95).' },
 ];
 
 export function HistogramPage({

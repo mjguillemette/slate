@@ -15,9 +15,9 @@ import type { PageId } from '../navigation';
 
 const LEGEND_API_ROWS: readonly ApiRow[] = [
   { name: 'orientation', type: "'horizontal' | 'vertical'", defaultValue: "'horizontal'", description: 'Flow items inline horizontally or stacked vertically.' },
-  { name: 'showHoverValues', type: 'boolean', defaultValue: 'false', description: 'Live-syncs hovered series values inside each legend row (zero hover subscription cost when false).', isNew: true },
-  { name: 'swatchShape', type: "'auto' | 'line' | 'square' | 'circle'", defaultValue: "'auto'", description: 'Override swatch geometry across all items.', isNew: true },
-  { name: 'columns', type: 'number', defaultValue: 'undefined', description: 'Arranges non-virtualized legend items into an aligned N-column CSS grid.', isNew: true },
+  { name: 'showHoverValues', type: 'boolean', defaultValue: 'false', description: 'Live-syncs hovered series values inside each legend row (zero hover subscription cost when false).' },
+  { name: 'swatchShape', type: "'auto' | 'line' | 'square' | 'circle'", defaultValue: "'auto'", description: 'Override swatch geometry across all items.' },
+  { name: 'columns', type: 'number', defaultValue: 'undefined', description: 'Arranges non-virtualized legend items into an aligned N-column CSS grid.' },
   { name: 'searchable', type: 'boolean', defaultValue: 'auto (>40)', description: 'Renders a live series name/ID filter input.' },
   { name: 'virtualizeThreshold', type: 'number', defaultValue: '40', description: 'Automatically switches to windowed virtual scrolling above this series count (handles 25,000+ series at 60 FPS).' },
   { name: 'maxHeight / itemHeight', type: 'number', defaultValue: '260 / 26', description: 'Viewport height and row height for vertical and virtualized legends.' },
@@ -98,7 +98,7 @@ export function LegendPage({
     <DocPage pageId="interactivity/legends" onNavigate={onNavigate}>
       <DocExample
         id="leg-interactive"
-        kicker="Interactive Legend · NEW"
+        kicker="Interactive Legend"
         title="Live Hover Values, Grid Columns & Series Isolation"
         description="Sweep the cursor across the plot to see live hover values stream into the legend. Click any item to toggle visibility, double-click or Alt+Click to solo, and hover a legend row to dim sibling series via dimOpacity."
         code={`<ChartProvider theme="${theme}" tooltipMode="x" dimOpacity={0.14}>

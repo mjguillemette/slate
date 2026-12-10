@@ -25,7 +25,7 @@ const ZP_API_ROWS: readonly ApiRow[] = [
   { name: 'doubleClickReset', type: 'boolean', defaultValue: 'true', description: 'Double-click inside the plot area to reset zoom back to full data bounds.' },
   { name: 'pinchZoom', type: 'boolean', defaultValue: 'true', description: 'Two-finger touch pinch-to-zoom on mobile & tablet viewports.' },
   { name: 'minZoom / maxZoom', type: 'number', defaultValue: '0.5 / 1e6', description: 'Minimum and maximum zoom scale bounds relative to full data extent.' },
-  { name: 'useViewport().zoomToSeries()', type: '(seriesId: string, padRatio?: number) => void', defaultValue: '—', description: 'Zoom directly to the bounding box of a specific series.', isNew: true },
+  { name: 'useViewport().zoomToSeries()', type: '(seriesId: string, padRatio?: number) => void', defaultValue: '—', description: 'Zoom directly to the bounding box of a specific series.' },
 ];
 
 function ViewportHudBar() {

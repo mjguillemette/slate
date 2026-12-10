@@ -28,9 +28,9 @@ const THEME_API_ROWS: readonly ApiRow[] = [
   { name: 'tooltipBackground / tooltipBorder / tooltipText / tooltipShadow', type: 'string', defaultValue: 'editorial paper', description: 'Complete tooltip card surface, rule, ink, and shadow tokens.' },
   { name: 'fontFamily / monoFontFamily / fontSize', type: 'string / number', defaultValue: 'IBM Plex Sans/Mono · 11', description: 'Typography stacks (tabular mono numerals are used automatically for numeric ticks & readouts).' },
   { name: 'palette', type: 'readonly string[]', defaultValue: 'PALETTES.slate', description: 'Ordered ink palette for series 0..N; beyond palette length Slate uses golden-angle HSL dispersion.' },
-  { name: 'plotBorder', type: 'string | undefined', defaultValue: 'undefined', description: 'Optional built-in frame stroke around the plot rectangle (enabled in financial, blueprint & high-contrast themes).', isNew: true },
-  { name: 'axisLabelUppercase', type: 'boolean', defaultValue: 'true', description: 'Controls default casing of X/Y axis titles across all axes.', isNew: true },
-  { name: 'tooltipRadius', type: 'number', defaultValue: '0', description: 'Border radius in px applied to default <Tooltip /> containers.', isNew: true },
+  { name: 'plotBorder', type: 'string | undefined', defaultValue: 'undefined', description: 'Optional built-in frame stroke around the plot rectangle (enabled in financial, blueprint & high-contrast themes).' },
+  { name: 'axisLabelUppercase', type: 'boolean', defaultValue: 'true', description: 'Controls default casing of X/Y axis titles across all axes.' },
+  { name: 'tooltipRadius', type: 'number', defaultValue: '0', description: 'Border radius in px applied to default <Tooltip /> containers.' },
 ];
 
 export function ThemingStylingPage({
@@ -73,7 +73,7 @@ export function ThemingStylingPage({
     <DocPage pageId="customization/theming" onNavigate={onNavigate}>
       <DocExample
         id="theme-presets"
-        kicker="6 Built-In Publication Themes · NEW"
+        kicker="6 Built-In Publication Themes"
         title="Interactive Built-In Theme Explorer"
         description="Switch instantaneously between light (Swiss Paper), dark (Matte Charcoal), financial (Terminal), blueprint (Architectural Cyanotype), warm (Broadsheet Newsprint), and high-contrast (WCAG AAA + Okabe-Ito)."
         code={`<ChartProvider
@@ -134,7 +134,7 @@ export function ThemingStylingPage({
 
       <DocExample
         id="theme-builder"
-        kicker="Composable Theme Tokens · NEW"
+        kicker="Composable Theme Tokens"
         title="Live Custom Theme Builder with createTheme()"
         description="Start from any built-in preset and override palette, plotBorder, tooltipRadius, axisLabelUppercase, or any typography/color token cleanly."
         code={`import { createTheme, PALETTES } from 'slate';

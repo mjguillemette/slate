@@ -314,10 +314,6 @@ pre,
   flex-shrink: 0;
 }
 
-.badge-new {
-  color: var(--accent-green);
-}
-
 .badge-gpu {
   color: var(--accent-red);
 }
@@ -821,7 +817,6 @@ pre,
   color: var(--ink-muted);
 }
 
-.pill-new,
 .pill-req {
   display: inline-block;
   margin-left: 6px;
@@ -831,14 +826,6 @@ pre,
   font-weight: 700;
   letter-spacing: 0.06em;
   vertical-align: middle;
-}
-
-.pill-new {
-  border: 1px solid var(--accent-green);
-  color: var(--accent-green);
-}
-
-.pill-req {
   border: 1px solid var(--accent-red);
   color: var(--accent-red);
 }
@@ -856,7 +843,6 @@ pre,
 
 .callout-tip { border-left-color: var(--accent-green); }
 .callout-warning { border-left-color: var(--accent-red); }
-.callout-new { border-left-color: var(--accent); background: var(--accent-soft); }
 
 .callout-kicker {
   font-family: var(--mono);
@@ -867,7 +853,6 @@ pre,
   color: var(--ink-muted);
 }
 
-.callout-new .callout-kicker { color: var(--accent); }
 .callout-tip .callout-kicker { color: var(--accent-green); }
 .callout-warning .callout-kicker { color: var(--accent-red); }
 

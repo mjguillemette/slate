@@ -321,7 +321,7 @@ export interface AxisConfig {
   tickLine?: boolean;
   /** Invert axis direction (e.g. top-to-bottom depth charts or rankings) */
   invert?: boolean;
-  /** Clamp pan/zoom domain to data bounds (true) or explicit [min, max] limits */
+  /** Clamp pan/zoom domain to data bounds (default true), explicit [min, max] limits, or false to disable */
   domainClamp?: boolean | readonly [number, number];
   /** For Y axes: automatically re-fit Y range to visible X window when zooming/panning */
   autoScaleOnZoom?: boolean;

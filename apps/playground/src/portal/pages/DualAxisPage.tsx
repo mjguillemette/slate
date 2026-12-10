@@ -21,7 +21,7 @@ const DUAL_API_ROWS: readonly ApiRow[] = [
   { name: 'series.yAxisId', type: "'left' | 'right'", defaultValue: "'left'", description: 'Binds any Line, Area, Scatter, Bar, Histogram, or BoxPlot series to the left or right scale.' },
   { name: 'annotation.yAxisId', type: "'left' | 'right'", defaultValue: "'left'", description: 'Anchors ReferenceLine, ReferenceBand, PointAnnotation, TextAnnotation, or CustomAnnotation to the right scale.' },
   { name: 'series.zIndex', type: 'number', defaultValue: 'area:1, bar:2, line:3', description: 'Controls layering order so lines naturally render crisp above bar columns and filled areas.' },
-  { name: 'ctx.formatYRight', type: '(value: number) => string', defaultValue: 'scale formatter', description: 'Available inside custom Tooltip renderers for right-axis values.', isNew: true },
+  { name: 'ctx.formatYRight', type: '(value: number) => string', defaultValue: 'scale formatter', description: 'Available inside custom Tooltip renderers for right-axis values.' },
 ];
 
 export function DualAxisPage({

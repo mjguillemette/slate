@@ -46,7 +46,7 @@ const ENGINE_ROWS: readonly ApiRow[] = [
   { name: 'engine.appendPoints(id, x, y, opts?)', type: 'void', defaultValue: '—', description: 'Zero-React-render high-frequency streaming append with rolling maxPoints & autoFollow.' },
   { name: 'engine.updateSeriesData(id, nextData)', type: 'void', defaultValue: '—', description: 'Imperatively swaps a series dataset (e.g. server-fetched zoom slice).' },
   { name: 'engine.getVisibleData(id)', type: '{ x, y, startIndex, endIndex } | null', defaultValue: '—', description: 'Zero-copy visible Float64Array slice for a monotonic series.' },
-  { name: 'engine.getAxesConfig()', type: '{ x?, y?, yRight? }', defaultValue: '—', description: 'Returns merged declarative + config axis definitions.', isNew: true },
+  { name: 'engine.getAxesConfig()', type: '{ x?, y?, yRight? }', defaultValue: '—', description: 'Returns merged declarative + config axis definitions.' },
   { name: 'engine.zoomTo / zoomIn / zoomOut / zoomToSeries / resetZoom', type: 'void', defaultValue: '—', description: 'Programmatic viewport camera manipulation with history & sync emission.' },
   { name: 'engine.toggleSeries / soloSeries / highlightSeries / setSeriesOverride', type: 'void', defaultValue: '—', description: 'Fast-path visibility and GPU style-texture emphasis controls.' },
   { name: 'engine.exportImage / exportSVG / exportCSV', type: 'Promise<ImageExportResult> | string', defaultValue: '—', description: 'Native print-resolution raster, vector SVG, and CSV generators.' },
@@ -55,12 +55,12 @@ const ENGINE_ROWS: readonly ApiRow[] = [
 ];
 
 const UTILITY_ROWS: readonly ApiRow[] = [
-  { name: 'THEMES / createTheme(base, overrides)', type: 'Record<BuiltinThemeName, ChartTheme>', defaultValue: '—', description: '6 built-in themes (light, dark, financial, blueprint, warm, high-contrast) + composable builder.', isNew: true },
+  { name: 'THEMES / createTheme(base, overrides)', type: 'Record<BuiltinThemeName, ChartTheme>', defaultValue: '—', description: '6 built-in themes (light, dark, financial, blueprint, warm, high-contrast) + composable builder.' },
   { name: 'PALETTES / getSeriesColor / parseColor / withAlpha', type: 'Color utilities', defaultValue: '—', description: 'Curated palettes (slate, slate-dark, okabe-ito, vibrant, monochrome, terminal, broadsheet, blueprint) + CSS color parser.' },
   { name: 'createLinearRegressionPlugin / computeLinearRegression', type: 'Plugin + OLS helper', defaultValue: '—', description: 'OLS regression fit with slope, intercept, R², stdError, and canvas trendline plugin.' },
-  { name: 'createMovingAveragePlugin / computeMovingAverage / computeEMA', type: 'Plugin + MA helpers', defaultValue: '—', description: 'O(N) SMA & EMA trendline computation and automatic canvas overlay plugin.', isNew: true },
-  { name: 'computeRollingStats', type: '(xs, ys, window, sigma?) => RollingStatsResult', defaultValue: 'sigma: 1.96', description: 'Computes rolling mean, std, upper, and lower confidence envelope arrays.', isNew: true },
-  { name: 'createThresholdHighlightPlugin', type: '(opts) => ChartPlugin', defaultValue: '—', description: 'Shades excursions above or below a numeric threshold with an optional dashed line.', isNew: true },
+  { name: 'createMovingAveragePlugin / computeMovingAverage / computeEMA', type: 'Plugin + MA helpers', defaultValue: '—', description: 'O(N) SMA & EMA trendline computation and automatic canvas overlay plugin.' },
+  { name: 'computeRollingStats', type: '(xs, ys, window, sigma?) => RollingStatsResult', defaultValue: 'sigma: 1.96', description: 'Computes rolling mean, std, upper, and lower confidence envelope arrays.' },
+  { name: 'createThresholdHighlightPlugin', type: '(opts) => ChartPlugin', defaultValue: '—', description: 'Shades excursions above or below a numeric threshold with an optional dashed line.' },
   { name: 'createErrorBarsPlugin / createConfidenceBandPlugin', type: 'ChartPlugin', defaultValue: '—', description: 'Scientific DPR-snapped error bars and shaded confidence interval ribbons.' },
   { name: 'createSyncGroup(opts)', type: 'ChartSyncGroup', defaultValue: '—', description: 'Links multiple charts for synchronized hover, zoom/pan, and brush selection.' },
   { name: 'snapPixel / snapStroke / crispLineWidth', type: 'DPR utilities', defaultValue: '—', description: 'Exact physical-pixel snapping primitives used inside CustomLayer and ChartPlugins.' },

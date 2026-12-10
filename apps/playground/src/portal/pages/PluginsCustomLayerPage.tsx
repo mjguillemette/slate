@@ -25,11 +25,11 @@ import type { PageId } from '../navigation';
 
 const PLUGIN_API_ROWS: readonly ApiRow[] = [
   { name: 'createLinearRegressionPlugin(opts)', type: 'ChartPlugin', defaultValue: '—', description: 'Memoized OLS linear trendline with optional ±1 residual stdError band and R² equation badge.' },
-  { name: 'createMovingAveragePlugin(opts)', type: 'ChartPlugin', defaultValue: '—', description: 'Automatic trailing/centered SMA or EMA trendline overlay with direct end-of-line label.', isNew: true },
-  { name: 'createThresholdHighlightPlugin(opts)', type: 'ChartPlugin', defaultValue: '—', description: 'Shades excursions above or below any numeric SLA threshold plus a dashed threshold line.', isNew: true },
+  { name: 'createMovingAveragePlugin(opts)', type: 'ChartPlugin', defaultValue: '—', description: 'Automatic trailing/centered SMA or EMA trendline overlay with direct end-of-line label.' },
+  { name: 'createThresholdHighlightPlugin(opts)', type: 'ChartPlugin', defaultValue: '—', description: 'Shades excursions above or below any numeric SLA threshold plus a dashed threshold line.' },
   { name: 'createErrorBarsPlugin(opts)', type: 'ChartPlugin', defaultValue: '—', description: 'DPR-snapped scientific error bars with horizontal end caps (vertical & horizontal charts).' },
   { name: 'createConfidenceBandPlugin(opts)', type: 'ChartPlugin', defaultValue: '—', description: 'Lower/upper confidence interval ribbon rendered behind data marks, splitting cleanly on NaN gaps.' },
-  { name: 'computeMovingAverage / computeEMA / computeRollingStats', type: 'Math utilities', defaultValue: '—', description: 'O(N) zero-dependency analytical helpers returning columnar Float64Arrays ready for series or bands.', isNew: true },
+  { name: 'computeMovingAverage / computeEMA / computeRollingStats', type: 'Math utilities', defaultValue: '—', description: 'O(N) zero-dependency analytical helpers returning columnar Float64Arrays ready for series or bands.' },
   { name: '<CustomLayer zOrder render />', type: "'before-data' | 'after-data' | 'overlay'", defaultValue: "'after-data'", description: 'Declarative React bridge into ChartPlugin lifecycle hooks (before-data & after-data export natively in PNG).' },
 ];
 
@@ -223,7 +223,7 @@ export function PluginsCustomLayerPage({
 
       <DocExample
         id="plug-threshold"
-        kicker="Threshold Excursion Highlight + Rolling Envelope · NEW"
+        kicker="Threshold Excursion Highlight + Rolling Envelope"
         title="SLA Breach Zone Highlighting & computeRollingStats()"
         description="Slide the SLA ceiling below to dynamically shade every peak exceeding threshold via createThresholdHighlightPlugin(), paired with a rolling ±1.5σ envelope computed via computeRollingStats()."
         code={`const rolling = computeRollingStats(xs, ys, 9, 1.5);
