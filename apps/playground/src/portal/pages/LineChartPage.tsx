@@ -219,7 +219,7 @@ export function LineChartPage({
                 pointStrokeWidth={1.8}
                 dataLabels={
                   showEndLabels
-                    ? { position: 'end', formatter: ({ value }) => `${value}%`, color: primaryColor }
+                    ? { position: 'end', formatter: ({ value }) => `${value}%` }
                     : false
                 }
               />

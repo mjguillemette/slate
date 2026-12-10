@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AreaSeries,
   ChartCanvas,
@@ -25,13 +25,15 @@ export function OverviewPage({
   theme: 'light' | 'dark';
   onNavigate: (id: PageId) => void;
 }) {
-  const [chartTheme, setChartTheme] = useState<BuiltinThemeName>(theme);
+  const [themeOverride, setThemeOverride] = useState<BuiltinThemeName | null>(null);
   const [showCrossLabels, setShowCrossLabels] = useState(true);
   const [showEma, setShowEma] = useState(true);
 
-  // Sync default light/dark switcher if user hasn't picked a specialty preset
-  const activeTheme =
-    chartTheme === 'light' || chartTheme === 'dark' ? theme : chartTheme;
+  useEffect(() => {
+    setThemeOverride(null);
+  }, [theme]);
+
+  const activeTheme = themeOverride ?? theme;
 
   const data = useMemo(() => {
     const rev: Array<{ x: number; y: number }> = [];
@@ -49,6 +51,8 @@ export function OverviewPage({
     return { rev, target };
   }, []);
 
+  const emaColor = THEMES[activeTheme].palette[2];
+
   const plugins = useMemo(
     () =>
       showEma
@@ -57,13 +61,13 @@ export function OverviewPage({
               seriesId: 'primary',
               window: 7,
               method: 'ema',
-              color: activeTheme === 'dark' || activeTheme === 'financial' || activeTheme === 'blueprint' ? '#e6a43b' : '#c83e32',
+              color: emaColor,
               lineDash: [4, 3],
               label: 'EMA(7)',
             }),
           ]
         : [],
-    [showEma, activeTheme]
+    [showEma, emaColor]
   );
 
   const code = `import {
@@ -78,16 +82,16 @@ export function TelemetryOverview({ data }) {
       theme="${activeTheme}"
       tooltipMode="x"
       crosshair={{ x: true, y: ${showCrossLabels}, labels: ${showCrossLabels} }}
-      plugins={${showEma ? `[createMovingAveragePlugin({ seriesId: 'primary', window: 7, method: 'ema', label: 'EMA(7)' })]` : '[]'}}
+      plugins={${showEma ? `[createMovingAveragePlugin({ seriesId: 'primary', window: 7, method: 'ema', color: '${emaColor}', lineDash: [4, 3], label: 'EMA(7)' })]` : '[]'}}
     >
       <ChartToolbar exportFilename="slate-overview" />
       <ChartCanvas height={310}>
         <XAxis label="Sprint Week" />
-        <YAxis label="Throughput ($k)" tickFormat={(v) => \`$\${v}k\`} />
-        <ReferenceBand axis="x" from={18} to={23} label="Peak Launch" />
-        <ReferenceLine axis="y" value={85} label="Target $85k" />
+        <YAxis label="Throughput ($k)" tickFormat={(v) => \`$\${v}k\`} domainPadding={0.12} />
+        <ReferenceBand axis="x" from={18} to={23} label="Peak Launch" opacity={0.11} />
+        <ReferenceLine axis="y" value={85} label="Target $85k" labelPosition="start" />
         <AreaSeries id="baseline" name="Committed ARR" data={data.target} curve="monotone" fillOpacity={0.18} />
-        <LineSeries id="primary" name="Net Revenue" data={data.rev} curve="monotone" lineWidth={2.2} dataLabels={{ position: 'end' }} />
+        <LineSeries id="primary" name="Net Revenue" data={data.rev} curve="monotone" lineWidth={2.2} dataLabels={{ position: 'end', formatter: ({ value }) => \`$\${value}k\` }} />
         <Tooltip showTotal />
       </ChartCanvas>
       <Legend showHoverValues />
@@ -134,7 +138,7 @@ export function TelemetryOverview({ data }) {
                     key={t}
                     type="button"
                     className={`seg-btn ${activeTheme === t ? 'active' : ''}`}
-                    onClick={() => setChartTheme(t)}
+                    onClick={() => setThemeOverride(t)}
                   >
                     {t}
                   </button>

@@ -119,13 +119,19 @@ export interface DataLabelContext {
 export interface DataLabelConfig {
   enabled?: boolean;
   formatter?: (ctx: DataLabelContext) => string;
-  position?: 'auto' | 'top' | 'inside' | 'center' | 'end';
+  position?: 'auto' | 'top' | 'bottom' | 'inside' | 'center' | 'end';
   color?: string;
   fontSize?: number;
   fontWeight?: number | string;
   offset?: number;
   /** Minimum bar dimension in px required to draw an inside label (default 18) */
   minSize?: number;
+  /** Overlap handling strategy: 'auto' dodges end labels & hides overlapping dense labels */
+  collision?: 'auto' | 'dodge' | 'hide' | 'none';
+  /** Draw a background knockout halo behind glyphs so grid/reference lines never slice through text (default true) */
+  halo?: boolean | string;
+  /** Render a bordered editorial pill backing behind the label (default true for 'end' labels) */
+  background?: boolean | string;
 }
 
 export interface ItemStylerContext {
@@ -701,6 +707,17 @@ export interface ExportSVGOptions {
   filename?: string;
 }
 
+export interface EndLabelItem {
+  anchorX: number;
+  anchorY: number;
+  text: string;
+  accentColor: string;
+  textColor?: string;
+  fontSize?: number;
+  fontWeight?: number | string;
+  opacity?: number;
+}
+
 export interface PluginDrawContext {
   ctx: CanvasRenderingContext2D;
   width: number;
@@ -737,10 +754,23 @@ export interface PluginDrawContext {
   categories: readonly string[];
   dataToPixel(x: XValue, y: number, yAxisId?: 'left' | 'right'): { x: number; y: number };
   pixelToData(px: number, py: number): { x: number; y: number; yRight?: number };
+  /** Place/register a label box in the shared per-frame collision solver */
+  placeLabel(
+    box: { x: number; y: number; width: number; height: number },
+    options?: {
+      mode?: 'dodge' | 'hide' | 'none';
+      bounds?: { x: number; y: number; width: number; height: number };
+      stepY?: number;
+    }
+  ): { x: number; y: number; placed: boolean; shifted: boolean };
+  /** Queue a direct right-edge endpoint label rendered unclipped with automatic vertical anti-overlap */
+  queueEndLabel(item: EndLabelItem): void;
 }
 
 export interface ChartPlugin {
   readonly id: string;
+  /** Optional hint telling layout to reserve right gutter space for direct endpoint labels */
+  readonly hasEndLabel?: boolean;
   /** Draw inside clipped plot rect BEFORE series marks (e.g., confidence bands, custom zones) */
   beforeData?(context: PluginDrawContext): void;
   /** Draw inside clipped plot rect AFTER series marks (e.g., regression lines, error bars, labels) */

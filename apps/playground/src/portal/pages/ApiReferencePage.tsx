@@ -64,6 +64,7 @@ const UTILITY_ROWS: readonly ApiRow[] = [
   { name: 'createErrorBarsPlugin / createConfidenceBandPlugin', type: 'ChartPlugin', defaultValue: '—', description: 'Scientific DPR-snapped error bars and shaded confidence interval ribbons.' },
   { name: 'createSyncGroup(opts)', type: 'ChartSyncGroup', defaultValue: '—', description: 'Links multiple charts for synchronized hover, zoom/pan, and brush selection.' },
   { name: 'snapPixel / snapStroke / crispLineWidth', type: 'DPR utilities', defaultValue: '—', description: 'Exact physical-pixel snapping primitives used inside CustomLayer and ChartPlugins.' },
+  { name: 'LabelPlacer / drawHaloText / drawEditorialBadge', type: 'Legibility utilities', defaultValue: '—', description: 'Shared AABB label collision solver, knockout-halo glyph renderer, and editorial badge primitive.' },
   { name: 'decimateM4 / decimateLTTB / computeHistogramEdges / computeBoxPlotStats', type: 'Math utilities', defaultValue: '—', description: 'Zero-dependency statistical and level-of-detail decimation algorithms.' },
 ];
 

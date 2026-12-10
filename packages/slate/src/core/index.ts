@@ -5,6 +5,7 @@ export * from './math/scales.js';
 export * from './math/stats.js';
 export * from './data/compile.js';
 export * from './spatial/hitTest.js';
+export * from './render/labelPlacer.js';
 export * from './render/canvasRenderer.js';
 export * from './render/webglRenderer.js';
 export * from './export.js';

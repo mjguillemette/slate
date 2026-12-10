@@ -318,6 +318,7 @@ export class ChartEngine {
 
     this.xScale = createScale('linear', [0, 10], [0, 100]);
     this.yScale = createScale('linear', [0, 10], [100, 0]);
+    this.computeLayout();
     this.rebuildScales();
     this.pushHistorySnapshot();
   }
@@ -566,7 +567,7 @@ export class ChartEngine {
       this.computeGpuRouting();
       this.webglRenderer?.markGeometryDirty();
     }
-    if (prev.padding !== nextConfig.padding || viewportChanged) {
+    if (prev.padding !== nextConfig.padding || prev.plugins !== nextConfig.plugins || viewportChanged) {
       this.computeLayout();
       this.rebuildScales();
       this.emit(['viewport', 'layout']);
@@ -584,12 +585,22 @@ export class ChartEngine {
     const existing = this.registeredPlugins.get(plugin.id);
     const order = existing ? existing.order : ++this.pluginCounter;
     this.registeredPlugins.set(plugin.id, { order, plugin });
+    if (plugin.hasEndLabel) {
+      this.computeLayout();
+      this.rebuildScales();
+      this.emit(['layout', 'viewport']);
+    }
     this.dirtyBase = true;
     this.dirtyData = true;
     this.dirtyOverlay = true;
     this.scheduleRender();
     return () => {
       if (this.registeredPlugins.delete(plugin.id)) {
+        if (plugin.hasEndLabel) {
+          this.computeLayout();
+          this.rebuildScales();
+          this.emit(['layout', 'viewport']);
+        }
         this.dirtyBase = true;
         this.dirtyData = true;
         this.dirtyOverlay = true;
@@ -1156,8 +1167,21 @@ export class ChartEngine {
       autoLeft = Math.min(180, Math.max(autoLeft, estimatedTickW + (yAxis?.label ? 24 : 4)));
     }
 
+    const hasEndLabels =
+      this.dataset.series.some((s) => {
+        if (!s.visible || (s.type !== 'line' && s.type !== 'area')) return false;
+        const dl = s.config.dataLabels;
+        if (!dl) return false;
+        if (typeof dl === 'object' && dl.enabled === false) return false;
+        if (typeof dl === 'object' && dl.position === 'end') return true;
+        if (dl === true && s.pointCount > 24) return true;
+        return false;
+      }) || this.getEffectivePlugins().some((pl) => pl.hasEndLabel === true);
+
     const padLeft = p?.left ?? autoLeft;
-    const padRight = p?.right ?? (this.dataset.hasRightAxis ? (yAxisRight?.label ? 68 : 54) : 20);
+    const padRight =
+      p?.right ??
+      (this.dataset.hasRightAxis ? (yAxisRight?.label ? 68 : 54) : hasEndLabels ? 78 : 20);
     const padTop = p?.top ?? DEFAULT_PADDING.top;
     const padBottom = p?.bottom ?? (xAxis?.visible === false ? 14 : xAxis?.label ? 52 : 36);
 

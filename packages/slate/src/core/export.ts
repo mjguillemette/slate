@@ -515,7 +515,7 @@ export function exportChartSVG(
       );
       if (ann.label) {
         parts.push(
-          `<text x="${(x0 + 6).toFixed(1)}" y="${(plot.y + 15).toFixed(1)}" fill="${escapeXml(ann.color ?? theme.textMuted)}" font-size="${theme.fontSize}" font-weight="600">${escapeXml(ann.label)}</text>`
+          `<text x="${Math.max(plot.x + 6, x0 + 6).toFixed(1)}" y="${(plot.y + 15).toFixed(1)}" fill="${escapeXml(theme.text)}" stroke="${escapeXml(theme.plotBackground)}" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke" font-size="${theme.fontSize}" font-weight="600">${escapeXml(ann.label)}</text>`
         );
       }
     } else {
@@ -529,7 +529,7 @@ export function exportChartSVG(
       );
       if (ann.label) {
         parts.push(
-          `<text x="${(plot.x + plot.width - 6).toFixed(1)}" y="${(y0 + 14).toFixed(1)}" fill="${escapeXml(ann.color ?? theme.textMuted)}" font-size="${theme.fontSize}" font-weight="600" text-anchor="end">${escapeXml(ann.label)}</text>`
+          `<text x="${(plot.x + plot.width - 6).toFixed(1)}" y="${Math.max(plot.y + 14, y0 + 14).toFixed(1)}" fill="${escapeXml(theme.text)}" stroke="${escapeXml(theme.plotBackground)}" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke" font-size="${theme.fontSize}" font-weight="600" text-anchor="end">${escapeXml(ann.label)}</text>`
         );
       }
     }
@@ -907,7 +907,7 @@ export function exportChartSVG(
           const ly = isHorizontal ? ry + rh * 0.5 : bar.rawValue >= 0 ? ry - 5 : ry + rh + 12;
           const anchor = isHorizontal ? (bar.rawValue >= 0 ? 'start' : 'end') : 'middle';
           parts.push(
-            `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" fill="${escapeXml(dlCfg.color ?? theme.text)}" font-size="${dlCfg.fontSize ?? Math.max(9.5, theme.fontSize - 1)}" font-family="${escapeXml(theme.monoFontFamily)}" font-weight="${dlCfg.fontWeight ?? 600}" text-anchor="${anchor}" dominant-baseline="middle">${escapeXml(labelTxt)}</text>`
+            `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" fill="${escapeXml(dlCfg.color ?? theme.text)}" stroke="${escapeXml(theme.plotBackground)}" stroke-width="3" stroke-linejoin="round" paint-order="stroke" font-size="${dlCfg.fontSize ?? Math.max(9.5, theme.fontSize - 1)}" font-family="${escapeXml(theme.monoFontFamily)}" font-weight="${dlCfg.fontWeight ?? 600}" text-anchor="${anchor}" dominant-baseline="middle">${escapeXml(labelTxt)}</text>`
           );
         }
       }
@@ -1027,13 +1027,20 @@ export function exportChartSVG(
         if (!Number.isFinite(x)) continue;
         parts.push(`<line x1="${x}" y1="${plot.y}" x2="${x}" y2="${plot.y + plot.height}" stroke="${escapeXml(color)}" stroke-width="${lw}" stroke-opacity="${op}"${dashAttr} shape-rendering="crispEdges" />`);
         if (ann.label) {
-          const ly =
+          const bw = Math.round(ann.label.length * 6.3 + 14);
+          const bh = 18;
+          const by =
             ann.labelPosition === 'end'
-              ? plot.y + plot.height - 10
+              ? plot.y + plot.height - 23
               : ann.labelPosition === 'center'
-              ? plot.y + plot.height * 0.5
-              : plot.y + 16;
-          parts.push(`<text x="${x + 6}" y="${ly.toFixed(1)}" fill="${escapeXml(color)}" font-size="10.5" font-weight="600">${escapeXml(ann.label)}</text>`);
+              ? plot.y + plot.height * 0.5 - 9
+              : plot.y + 6;
+          const bx = Math.min(plot.x + plot.width - bw - 4, Math.max(plot.x + 4, x + 4));
+          parts.push(
+            `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw}" height="${bh}" fill="${escapeXml(theme.tooltipBackground)}" stroke="${escapeXml(theme.gridLine)}" stroke-width="1" shape-rendering="crispEdges" />`,
+            `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="2.5" height="${bh}" fill="${escapeXml(color)}" shape-rendering="crispEdges" />`,
+            `<text x="${(bx + 6.5).toFixed(1)}" y="${(by + bh * 0.5).toFixed(1)}" fill="${escapeXml(theme.text)}" font-size="10.5" font-weight="600" dominant-baseline="middle">${escapeXml(ann.label)}</text>`
+          );
         }
       } else {
         const ys = ann.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
@@ -1042,15 +1049,20 @@ export function exportChartSVG(
         if (!Number.isFinite(y)) continue;
         parts.push(`<line x1="${plot.x}" y1="${y}" x2="${plot.x + plot.width}" y2="${y}" stroke="${escapeXml(color)}" stroke-width="${lw}" stroke-opacity="${op}"${dashAttr} shape-rendering="crispEdges" />`);
         if (ann.label) {
-          const lx =
+          const bw = Math.round(ann.label.length * 6.3 + 14);
+          const bh = 18;
+          const bx =
             ann.labelPosition === 'start'
-              ? plot.x + 8
+              ? plot.x + 6
               : ann.labelPosition === 'center'
-              ? plot.x + plot.width * 0.5
-              : plot.x + plot.width - 8;
-          const anchor =
-            ann.labelPosition === 'start' ? 'start' : ann.labelPosition === 'center' ? 'middle' : 'end';
-          parts.push(`<text x="${lx.toFixed(1)}" y="${Math.max(plot.y + 12, y - 6).toFixed(1)}" fill="${escapeXml(color)}" font-size="10.5" font-weight="600" text-anchor="${anchor}">${escapeXml(ann.label)}</text>`);
+              ? plot.x + (plot.width - bw) * 0.5
+              : plot.x + plot.width - bw - 6;
+          const by = y - 21 < plot.y + 3 ? y + 4 : y - 21;
+          parts.push(
+            `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw}" height="${bh}" fill="${escapeXml(theme.tooltipBackground)}" stroke="${escapeXml(theme.gridLine)}" stroke-width="1" shape-rendering="crispEdges" />`,
+            `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="2.5" height="${bh}" fill="${escapeXml(color)}" shape-rendering="crispEdges" />`,
+            `<text x="${(bx + 6.5).toFixed(1)}" y="${(by + bh * 0.5).toFixed(1)}" fill="${escapeXml(theme.text)}" font-size="10.5" font-weight="600" dominant-baseline="middle">${escapeXml(ann.label)}</text>`
+          );
         }
       }
     } else if (ann.type === 'point') {

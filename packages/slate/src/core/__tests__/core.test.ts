@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BandScale,
   ChartEngine,
+  LabelPlacer,
   LinearScale,
   LogScale,
   SpatialPointGrid,
@@ -900,6 +901,97 @@ describe('Regression Suite — Review Fixes', () => {
     expect(themeEvents).toBe(1);
     expect(engine.getTheme().plotBorder).toBe('#224466');
     expect(engine.getTheme().tooltipRadius).toBe(6);
+    engine.dispose();
+  });
+
+  it('resolves label collisions cleanly via LabelPlacer (dodge, hide, none) within bounds', () => {
+    const placer = new LabelPlacer();
+    const bounds = { x: 0, y: 0, width: 300, height: 200 };
+
+    const first = placer.place({ x: 100, y: 80, width: 60, height: 18 }, { mode: 'dodge', bounds });
+    expect(first.placed).toBe(true);
+    expect(first.shifted).toBe(false);
+    expect(first.y).toBe(80);
+
+    // Hide mode drops an overlapping label
+    const hidden = placer.place({ x: 110, y: 82, width: 60, height: 18 }, { mode: 'hide', bounds });
+    expect(hidden.placed).toBe(false);
+
+    // Dodge mode shifts vertically out of collision within bounds
+    const dodged = placer.place({ x: 110, y: 82, width: 60, height: 18 }, { mode: 'dodge', bounds });
+    expect(dodged.placed).toBe(true);
+    expect(dodged.shifted).toBe(true);
+    expect(Math.abs(dodged.y - first.y)).toBeGreaterThanOrEqual(20);
+    expect(dodged.y).toBeGreaterThanOrEqual(bounds.y);
+    expect(dodged.y + 18).toBeLessThanOrEqual(bounds.y + bounds.height);
+
+    // None mode always places even when colliding
+    const forced = placer.place({ x: 100, y: 80, width: 60, height: 18 }, { mode: 'none', bounds });
+    expect(forced.placed).toBe(true);
+    expect(forced.y).toBe(80);
+  });
+
+  it('automatically reserves a clean right gutter for end-of-line labels and labeled plugins', () => {
+    const pts = [
+      { x: 0, y: 10 },
+      { x: 1, y: 20 },
+      { x: 2, y: 30 },
+      { x: 3, y: 28 },
+    ];
+
+    const plain = new ChartEngine({
+      series: [{ id: 's', type: 'line', data: pts }],
+    });
+    const plainRightMargin =
+      plain.getViewportSnapshot().width -
+      (plain.getViewportSnapshot().plot.x + plain.getViewportSnapshot().plot.width);
+
+    const withEndLabel = new ChartEngine({
+      series: [{ id: 's', type: 'line', data: pts, dataLabels: { position: 'end' } }],
+    });
+    const endLabelRightMargin =
+      withEndLabel.getViewportSnapshot().width -
+      (withEndLabel.getViewportSnapshot().plot.x + withEndLabel.getViewportSnapshot().plot.width);
+    expect(endLabelRightMargin).toBeGreaterThanOrEqual(74);
+    expect(endLabelRightMargin).toBeGreaterThan(plainRightMargin + 40);
+
+    // Dynamic plugin mount/unmount with hasEndLabel reserves and restores right gutter
+    const unregister = plain.use(
+      createMovingAveragePlugin({ seriesId: 's', window: 2, method: 'ema', label: 'EMA(2)' })
+    );
+    const withPluginRightMargin =
+      plain.getViewportSnapshot().width -
+      (plain.getViewportSnapshot().plot.x + plain.getViewportSnapshot().plot.width);
+    expect(withPluginRightMargin).toBeGreaterThanOrEqual(74);
+
+    unregister();
+    const restoredRightMargin =
+      plain.getViewportSnapshot().width -
+      (plain.getViewportSnapshot().plot.x + plain.getViewportSnapshot().plot.width);
+    expect(restoredRightMargin).toBe(plainRightMargin);
+
+    plain.dispose();
+    withEndLabel.dispose();
+  });
+
+  it('renders high-contrast ReferenceLine editorial badges and haloed bar labels in SVG export', () => {
+    const engine = new ChartEngine({
+      theme: 'light',
+      annotations: [{ id: 'target', type: 'line', axis: 'y', value: 50, label: 'Target $50k', color: '#c67d14' }],
+      series: [
+        {
+          id: 'bars',
+          type: 'bar',
+          data: [{ x: 'Q1', y: 48 }, { x: 'Q2', y: 62 }],
+          dataLabels: true,
+        },
+      ],
+    });
+    const svg = engine.exportSVG();
+    expect(svg).toContain('Target $50k');
+    expect(svg).toContain(`fill="${THEMES.light.text}"`);
+    expect(svg).toContain('width="2.5"');
+    expect(svg).toContain('paint-order="stroke"');
     engine.dispose();
   });
 });

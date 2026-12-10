@@ -14,6 +14,7 @@ import type {
   CurveType,
   DataLabelConfig,
   DataLabelContext,
+  EndLabelItem,
   GridConfig,
   HistogramSeriesConfig,
   HoverState,
@@ -25,6 +26,7 @@ import type {
   SelectionState,
   XValue,
 } from '../types.js';
+import { drawEditorialBadge, drawHaloText, LabelPlacer } from './labelPlacer.js';
 
 export interface CanvasBaseRenderParams {
   ctx: CanvasRenderingContext2D;
@@ -136,10 +138,25 @@ function createPluginDrawContext(params: {
   yRightScale: Scale | null;
   isHorizontal: boolean;
   categories: readonly string[];
+  labelPlacer?: LabelPlacer;
+  endLabels?: EndLabelItem[];
 }): PluginDrawContext {
   const { xScale, yScale, yRightScale, categories, isHorizontal } = params;
+  const placer = params.labelPlacer ?? new LabelPlacer();
+  const endQueue = params.endLabels;
   return {
-    ...params,
+    ctx: params.ctx,
+    width: params.width,
+    height: params.height,
+    dpr: params.dpr,
+    plot: params.plot,
+    theme: params.theme,
+    series: params.series,
+    xScale,
+    yScale,
+    yRightScale,
+    isHorizontal,
+    categories,
     dataToPixel: (x: XValue, y: number, yAxisId: 'left' | 'right' = 'left') => {
       const ys = yAxisId === 'right' && yRightScale ? yRightScale : yScale;
       if (isHorizontal) {
@@ -154,6 +171,10 @@ function createPluginDrawContext(params: {
       y: yScale.invert(py),
       yRight: yRightScale ? yRightScale.invert(py) : undefined,
     }),
+    placeLabel: (box, options) => placer.place(box, options),
+    queueEndLabel: (item) => {
+      if (endQueue) endQueue.push(item);
+    },
   };
 }
 
@@ -433,13 +454,6 @@ export function renderBackgroundLayer(params: CanvasBaseRenderParams): void {
         ctx.lineWidth = crispLineWidth(ann.borderWidth ?? 1, dpr);
         ctx.strokeRect(x0, plot.y, w, plot.height);
       }
-      if (ann.label) {
-        ctx.fillStyle = ann.color ?? theme.textMuted;
-        ctx.font = `600 ${theme.fontSize}px ${theme.fontFamily}`;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.fillText(ann.label, snapPixel(x0 + 6, dpr), snapPixel(plot.y + 6, dpr));
-      }
     } else {
       const ys = ann.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
       const a = ys.forward(resolveScaleValue(ann.from, ys, categories));
@@ -456,13 +470,6 @@ export function renderBackgroundLayer(params: CanvasBaseRenderParams): void {
         ctx.strokeStyle = ann.borderColor;
         ctx.lineWidth = crispLineWidth(ann.borderWidth ?? 1, dpr);
         ctx.strokeRect(plot.x, y0, plot.width, h);
-      }
-      if (ann.label) {
-        ctx.fillStyle = ann.color ?? theme.textMuted;
-        ctx.font = `600 ${theme.fontSize}px ${theme.fontFamily}`;
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'top';
-        ctx.fillText(ann.label, snapPixel(plot.x + plot.width - 6, dpr), snapPixel(y0 + 5, dpr));
       }
     }
     ctx.restore();
@@ -572,6 +579,50 @@ export function renderCanvasDataAndAxesLayer(params: CanvasDataRenderParams): nu
   // Sort by zIndex stably
   const ordered = series.slice().sort((a, b) => a.zIndex - b.zIndex);
 
+  // Per-frame shared label collision registry, unclipped right-edge endpoint label queue,
+  // and deferred foreground typography queue (drawn above all curves/bars/reference lines with crisp halos)
+  const labelPlacer = new LabelPlacer();
+  const endLabels: EndLabelItem[] = [];
+  const deferredDataLabels: Array<() => void> = [];
+  const bandLabelsToDraw: Array<{ text: string; x: number; y: number; align: CanvasTextAlign }> = [];
+
+  // Reserve ReferenceBand label areas upfront so plugins, ReferenceLine badges, & data labels never collide with them
+  for (let i = 0; i < annotations.length; i++) {
+    const ann = annotations[i];
+    if (ann.type !== 'band' || !ann.label) continue;
+    ctx.font = `600 ${theme.fontSize}px ${theme.fontFamily}`;
+    const tw = ctx.measureText(ann.label).width;
+    const th = theme.fontSize + 4;
+    if (ann.axis === 'x') {
+      const a = xScale.forward(resolveScaleValue(ann.from, xScale, categories));
+      const b = xScale.forward(resolveScaleValue(ann.to, xScale, categories));
+      if (Number.isFinite(a) && Number.isFinite(b)) {
+        const x0 = Math.min(a, b);
+        const x1 = Math.max(a, b);
+        if (x1 > plot.x + 12 && x0 < plot.x + plot.width - 12) {
+          const lx = Math.max(plot.x + 6, x0 + 6);
+          const ly = plot.y + 6;
+          labelPlacer.reserve({ x: lx - 2, y: ly - 2, width: tw + 4, height: th });
+          bandLabelsToDraw.push({ text: ann.label, x: lx, y: ly, align: 'left' });
+        }
+      }
+    } else {
+      const ys = ann.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
+      const a = ys.forward(resolveScaleValue(ann.from, ys, categories));
+      const b = ys.forward(resolveScaleValue(ann.to, ys, categories));
+      if (Number.isFinite(a) && Number.isFinite(b)) {
+        const y0 = Math.min(a, b);
+        const y1 = Math.max(a, b);
+        if (y1 > plot.y + 12 && y0 < plot.y + plot.height - 12) {
+          const lx = plot.x + plot.width - 6;
+          const ly = Math.max(plot.y + 5, y0 + 5);
+          labelPlacer.reserve({ x: lx - tw - 2, y: ly - 2, width: tw + 4, height: th });
+          bandLabelsToDraw.push({ text: ann.label, x: lx, y: ly, align: 'right' });
+        }
+      }
+    }
+  }
+
   const pluginCtx =
     plugins && plugins.length > 0
       ? createPluginDrawContext({
@@ -587,6 +638,8 @@ export function renderCanvasDataAndAxesLayer(params: CanvasDataRenderParams): nu
           yRightScale,
           isHorizontal,
           categories,
+          labelPlacer,
+          endLabels,
         })
       : null;
 
@@ -610,15 +663,73 @@ export function renderCanvasDataAndAxesLayer(params: CanvasDataRenderParams): nu
     const ysScale = s.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
 
     if (s.type === 'area') {
-      drawnPoints += drawAreaSeries(ctx, s, xScale, ysScale, plot, theme, effectiveOpacity, dpr);
+      drawnPoints += drawAreaSeries(
+        ctx,
+        s,
+        xScale,
+        ysScale,
+        plot,
+        theme,
+        effectiveOpacity,
+        dpr,
+        labelPlacer,
+        endLabels,
+        deferredDataLabels
+      );
     } else if (s.type === 'line') {
-      drawnPoints += drawLineSeries(ctx, s, xScale, ysScale, plot, theme, effectiveOpacity, dpr);
+      drawnPoints += drawLineSeries(
+        ctx,
+        s,
+        xScale,
+        ysScale,
+        plot,
+        theme,
+        effectiveOpacity,
+        dpr,
+        labelPlacer,
+        endLabels,
+        deferredDataLabels
+      );
     } else if (s.type === 'scatter') {
-      drawnPoints += drawScatterSeries(ctx, s, xScale, ysScale, plot, theme, effectiveOpacity, dpr);
+      drawnPoints += drawScatterSeries(
+        ctx,
+        s,
+        xScale,
+        ysScale,
+        plot,
+        theme,
+        effectiveOpacity,
+        dpr,
+        labelPlacer,
+        deferredDataLabels
+      );
     } else if (s.type === 'bar') {
-      drawnPoints += drawBarSeries(ctx, s, xScale, ysScale, plot, isHorizontal, theme, effectiveOpacity, dpr);
+      drawnPoints += drawBarSeries(
+        ctx,
+        s,
+        xScale,
+        ysScale,
+        plot,
+        isHorizontal,
+        theme,
+        effectiveOpacity,
+        dpr,
+        labelPlacer,
+        deferredDataLabels
+      );
     } else if (s.type === 'histogram') {
-      drawnPoints += drawHistogramSeries(ctx, s, xScale, ysScale, theme, effectiveOpacity, dpr);
+      drawnPoints += drawHistogramSeries(
+        ctx,
+        s,
+        xScale,
+        ysScale,
+        plot,
+        theme,
+        effectiveOpacity,
+        dpr,
+        labelPlacer,
+        deferredDataLabels
+      );
     } else if (s.type === 'boxplot') {
       drawnPoints += drawBoxPlotSeries(ctx, s, xScale, ysScale, plot, isHorizontal, theme, effectiveOpacity, dpr);
     }
@@ -635,8 +746,28 @@ export function renderCanvasDataAndAxesLayer(params: CanvasDataRenderParams): nu
     }
   }
 
-  // ---- 2. Foreground Annotations (clipped to plot) ----
-  renderForegroundAnnotations(ctx, annotations, xScale, yScale, yRightScale, plot, theme, categories, isHorizontal, dpr);
+  // ---- 2. Foreground Annotations (lines/markers + crisp collision-free badges & band labels) ----
+  renderForegroundAnnotations(
+    ctx,
+    annotations,
+    xScale,
+    yScale,
+    yRightScale,
+    plot,
+    theme,
+    categories,
+    isHorizontal,
+    dpr,
+    labelPlacer,
+    bandLabelsToDraw
+  );
+
+  // ---- 2a. Deferred Series Data Labels (drawn above all lines/bars/reference lines with crisp halos & AABB collision) ----
+  for (let i = 0; i < deferredDataLabels.length; i++) {
+    ctx.save();
+    deferredDataLabels[i]();
+    ctx.restore();
+  }
 
   ctx.restore();
 
@@ -666,7 +797,141 @@ export function renderCanvasDataAndAxesLayer(params: CanvasDataRenderParams): nu
   // ---- 3. Axes, Ticks & Labels ----
   renderAxes(ctx, width, height, dpr, plot, theme, xScale, yScale, yRightScale, xAxis, yAxis, yAxisRight);
 
+  // ---- 4. Direct End-of-Line Labels (unclipped right gutter with graceful vertical relaxation) ----
+  if (endLabels.length > 0) {
+    renderEndLabels(ctx, endLabels, width, plot, yRightScale !== null, theme, dpr, labelPlacer);
+  }
+
   return drawnPoints;
+}
+
+/**
+ * Renders direct endpoint labels (from LineSeries/AreaSeries `position: 'end'` and plugins like MovingAverage)
+ * with zero collisions: sorts top-to-bottom, relaxes clustered Y positions symmetrically apart,
+ * places badges in the dedicated right gutter when free (or neatly inside the plot when a right Y axis exists),
+ * and draws crisp hairline leader ticks back to the exact data endpoint.
+ */
+function renderEndLabels(
+  ctx: CanvasRenderingContext2D,
+  items: readonly EndLabelItem[],
+  canvasWidth: number,
+  plot: PlotRect,
+  hasRightAxis: boolean,
+  theme: ChartTheme,
+  dpr: number,
+  labelPlacer: LabelPlacer
+): void {
+  const rightGutter = canvasWidth - (plot.x + plot.width);
+  const useGutter = !hasRightAxis && rightGutter >= 46;
+  const gapY = 3;
+
+  interface MeasuredEnd {
+    item: EndLabelItem;
+    font: string;
+    bw: number;
+    bh: number;
+    y: number;
+  }
+
+  const measured: MeasuredEnd[] = items.map((item) => {
+    const fs = item.fontSize ?? Math.max(9.5, theme.fontSize - 0.5);
+    const fw = item.fontWeight ?? 600;
+    const font = `${fw} ${fs}px ${theme.monoFontFamily}`;
+    ctx.font = font;
+    const tw = ctx.measureText(item.text).width;
+    const bw = snapPixel(tw + 13, dpr);
+    const bh = snapPixel(Math.max(17, fs + 7), dpr);
+    const clampedY = Math.max(plot.y + 1, Math.min(plot.y + plot.height - bh - 1, item.anchorY - bh * 0.5));
+    return { item, font, bw, bh, y: clampedY };
+  });
+
+  // Sort top-to-bottom by exact data anchorY so stacked labels preserve vertical visual order
+  measured.sort((a, b) => a.item.anchorY - b.item.anchorY);
+
+  // Classic two-pass vertical relaxation (push down overlaps, then pull back inside bottom bound)
+  const minY = plot.y + 1;
+  const maxBottom = plot.y + plot.height - 1;
+  for (let i = 1; i < measured.length; i++) {
+    const prev = measured[i - 1];
+    const cur = measured[i];
+    const minTop = prev.y + prev.bh + gapY;
+    if (cur.y < minTop) {
+      // Split displacement slightly upward on prev if room exists so two colliding labels center cleanly around their true midpoint
+      const overlap = minTop - cur.y;
+      const prevRoom = i === 1 ? prev.y - minY : prev.y - (measured[i - 2].y + measured[i - 2].bh + gapY);
+      const lift = Math.min(overlap * 0.5, Math.max(0, prevRoom));
+      prev.y -= lift;
+      cur.y = prev.y + prev.bh + gapY;
+    }
+  }
+  // Pull up from bottom edge if the stack overflowed plot bottom
+  for (let i = measured.length - 1; i >= 0; i--) {
+    const cur = measured[i];
+    const limitY = i === measured.length - 1 ? maxBottom - cur.bh : measured[i + 1].y - cur.bh - gapY;
+    if (cur.y > limitY) cur.y = Math.max(minY, limitY);
+  }
+
+  const hairline = crispLineWidth(1, dpr);
+
+  for (let i = 0; i < measured.length; i++) {
+    const m = measured[i];
+    const { item, font, bw, bh } = m;
+    ctx.save();
+    ctx.font = font;
+    if (item.opacity !== undefined && item.opacity < 1) {
+      ctx.globalAlpha = Math.max(0.05, item.opacity);
+    }
+
+    let bx: number;
+    let by = m.y;
+
+    if (useGutter) {
+      bx = snapPixel(Math.min(canvasWidth - bw - 2, plot.x + plot.width + 7), dpr);
+      // Still register in labelPlacer
+      labelPlacer.reserve({ x: bx, y: by, width: bw, height: bh });
+    } else {
+      const prefX = snapPixel(Math.max(plot.x + 4, plot.x + plot.width - bw - 6), dpr);
+      const placed = labelPlacer.place(
+        { x: prefX, y: by, width: bw, height: bh },
+        {
+          mode: 'dodge',
+          bounds: { x: plot.x + 4, y: plot.y + 2, width: plot.width - 8, height: plot.height - 4 },
+          stepY: bh + gapY,
+        }
+      );
+      if (!placed.placed) {
+        ctx.restore();
+        continue;
+      }
+      bx = placed.x;
+      by = placed.y;
+    }
+
+    // Subtle leader tick connecting data endpoint to badge center (always crisp in right gutter or when dodged)
+    const badgeMidY = by + bh * 0.5;
+    if (useGutter) {
+      const startX = snapPixel(Math.min(plot.x + plot.width, item.anchorX + 1.5), dpr);
+      const endX = snapPixel(bx - 1, dpr);
+      if (endX > startX + 1) {
+        ctx.strokeStyle = withAlpha(item.accentColor, 0.55);
+        ctx.lineWidth = hairline;
+        ctx.beginPath();
+        ctx.moveTo(startX, snapStroke(item.anchorY, dpr, 1));
+        ctx.lineTo(endX, snapStroke(badgeMidY, dpr, 1));
+        ctx.stroke();
+      }
+    } else if (Math.abs(badgeMidY - item.anchorY) > 6) {
+      ctx.strokeStyle = withAlpha(item.accentColor, 0.5);
+      ctx.lineWidth = hairline;
+      ctx.beginPath();
+      ctx.moveTo(snapPixel(item.anchorX, dpr), snapPixel(item.anchorY, dpr));
+      ctx.lineTo(snapPixel(bx + bw, dpr), snapPixel(badgeMidY, dpr));
+      ctx.stroke();
+    }
+
+    drawEditorialBadge(ctx, item.text, bx, by, bw, bh, item.accentColor, theme, dpr, item.textColor);
+    ctx.restore();
+  }
 }
 
 function selectLineIndices(
@@ -706,6 +971,52 @@ function selectLineIndices(
   return decimateM4(s.xs, s.ys, start, end, plot.width, dMin, dMax, xTransform);
 }
 
+function resolveCollisionMode(cfg: DataLabelConfig, fallback: 'dodge' | 'hide' = 'hide'): 'dodge' | 'hide' | 'none' {
+  if (!cfg.collision || cfg.collision === 'auto') return fallback;
+  return cfg.collision;
+}
+
+function drawStyledDataLabel(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  centerX: number,
+  centerY: number,
+  tw: number,
+  th: number,
+  dlCfg: DataLabelConfig,
+  fillColor: string,
+  theme: ChartTheme,
+  dpr: number,
+  allowHalo = true
+): void {
+  if (dlCfg.background) {
+    const bgColor = typeof dlCfg.background === 'string' ? dlCfg.background : theme.tooltipBackground;
+    const bw = snapPixel(tw + 8, dpr);
+    const bh = snapPixel(th + 4, dpr);
+    const bx = snapPixel(centerX - bw * 0.5, dpr);
+    const by = snapPixel(centerY - bh * 0.5, dpr);
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeStyle = theme.gridLine;
+    ctx.lineWidth = crispLineWidth(1, dpr);
+    ctx.strokeRect(snapStroke(bx, dpr, 1), snapStroke(by, dpr, 1), bw, bh);
+    ctx.fillStyle = fillColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, snapPixel(centerX, dpr), snapPixel(centerY, dpr));
+    return;
+  }
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if (allowHalo && dlCfg.halo !== false) {
+    const haloColor = typeof dlCfg.halo === 'string' ? dlCfg.halo : theme.plotBackground;
+    drawHaloText(ctx, text, snapPixel(centerX, dpr), snapPixel(centerY, dpr), fillColor, haloColor, 3.2);
+  } else {
+    ctx.fillStyle = fillColor;
+    ctx.fillText(text, snapPixel(centerX, dpr), snapPixel(centerY, dpr));
+  }
+}
+
 function drawLineSeries(
   ctx: CanvasRenderingContext2D,
   s: CompiledSeries,
@@ -714,7 +1025,10 @@ function drawLineSeries(
   plot: PlotRect,
   theme: ChartTheme,
   opacity: number,
-  dpr: number
+  dpr: number,
+  labelPlacer: LabelPlacer,
+  endLabels: EndLabelItem[],
+  deferredDataLabels: Array<() => void>
 ): number {
   const cfg = s.config as LineSeriesConfig;
   const indices = selectLineIndices(s, xScale, plot, cfg.decimation ?? 'm4');
@@ -810,19 +1124,16 @@ function drawLineSeries(
     }
   }
 
-  // Optional direct data labels ('end' for Tufte endpoint labeling, or per-point up to 80 visible points)
+  // Optional direct data labels ('end' for unclipped right-gutter editorial labeling, or per-point via LabelPlacer)
   const dlCfg = resolveDataLabelConfig(cfg.dataLabels);
   if (dlCfg) {
     const pos = dlCfg.position ?? (indices.length > 24 ? 'end' : 'top');
     const fontSize = dlCfg.fontSize ?? Math.max(9.5, theme.fontSize - 1);
     const fontWeight = dlCfg.fontWeight ?? 600;
     const offset = dlCfg.offset ?? 7;
-    ctx.setLineDash([]);
-    ctx.font = `${fontWeight} ${fontSize}px ${theme.monoFontFamily}`;
-    ctx.fillStyle = withAlpha(dlCfg.color ?? theme.text, opacity);
 
     if (pos === 'end') {
-      // Find last visible finite point inside plot
+      // Find last visible finite point inside plot and queue into unclipped collision-free right-gutter pass
       for (let k = indices.length - 1; k >= 0; k--) {
         const i = indices[k];
         const x = s.xs[i];
@@ -830,7 +1141,8 @@ function drawLineSeries(
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
         const px = xScale.forward(x);
         const py = yScale.forward(y);
-        if (px < plot.x || px > plot.x + plot.width) continue;
+        if (px < plot.x - 1 || px > plot.x + plot.width + 1) continue;
+        if (py < plot.y - 4 || py > plot.y + plot.height + 4) continue;
         const text = formatDataLabelText(s, dlCfg, {
           x,
           y,
@@ -840,21 +1152,20 @@ function drawLineSeries(
           seriesName: s.name,
           meta: s.metas?.[i],
         });
-        const tw = ctx.measureText(text).width;
-        const alignRight = px + offset + tw > plot.x + plot.width - 4;
-        ctx.textAlign = alignRight ? 'right' : 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(
+        endLabels.push({
+          anchorX: px,
+          anchorY: py,
           text,
-          snapPixel(alignRight ? px - offset : px + offset, dpr),
-          snapPixel(Math.max(plot.y + fontSize, Math.min(plot.y + plot.height - fontSize, py)), dpr)
-        );
+          accentColor: s.color,
+          textColor: dlCfg.color,
+          fontSize,
+          fontWeight,
+          opacity,
+        });
         break;
       }
     } else if (indices.length <= 120) {
-      let lastLabelRight = -Infinity;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'bottom';
+      const items: Array<{ px: number; py: number; text: string }> = [];
       for (let k = 0; k < indices.length; k++) {
         const i = indices[k];
         const x = s.xs[i];
@@ -862,24 +1173,53 @@ function drawLineSeries(
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
         const px = xScale.forward(x);
         const py = yScale.forward(y);
-        if (px < plot.x || px > plot.x + plot.width) continue;
-        const text = formatDataLabelText(s, dlCfg, {
-          x,
-          y,
-          value: y,
-          index: i,
-          seriesId: s.id,
-          seriesName: s.name,
-          meta: s.metas?.[i],
+        if (px < plot.x || px > plot.x + plot.width || py < plot.y || py > plot.y + plot.height) continue;
+        items.push({
+          px,
+          py,
+          text: formatDataLabelText(s, dlCfg, {
+            x,
+            y,
+            value: y,
+            index: i,
+            seriesId: s.id,
+            seriesName: s.name,
+            meta: s.metas?.[i],
+          }),
         });
-        const tw = ctx.measureText(text).width;
-        if (px - tw * 0.5 < lastLabelRight + 6) continue;
-        ctx.fillText(
-          text,
-          snapPixel(px, dpr),
-          snapPixel(Math.max(plot.y + fontSize + 2, py - offset), dpr)
-        );
-        lastLabelRight = px + tw * 0.5;
+      }
+      if (items.length > 0) {
+        const mode = resolveCollisionMode(dlCfg, 'hide');
+        const plotBounds = { x: plot.x + 2, y: plot.y + 2, width: plot.width - 4, height: plot.height - 4 };
+        deferredDataLabels.push(() => {
+          ctx.setLineDash([]);
+          ctx.font = `${fontWeight} ${fontSize}px ${theme.monoFontFamily}`;
+          const fill = withAlpha(dlCfg.color ?? theme.text, opacity);
+          const th = fontSize + 2;
+          for (let k = 0; k < items.length; k++) {
+            const it = items[k];
+            const tw = ctx.measureText(it.text).width;
+            const prefY = pos === 'bottom' ? it.py + offset : it.py - offset - th;
+            const placed = labelPlacer.place(
+              { x: it.px - tw * 0.5, y: prefY, width: tw, height: th },
+              { mode, bounds: plotBounds, padX: 5, padY: 3 }
+            );
+            if (!placed.placed) continue;
+            drawStyledDataLabel(
+              ctx,
+              it.text,
+              placed.x + tw * 0.5,
+              placed.y + th * 0.5,
+              tw,
+              th,
+              dlCfg,
+              fill,
+              theme,
+              dpr,
+              true
+            );
+          }
+        });
       }
     }
   }
@@ -896,7 +1236,10 @@ function drawAreaSeries(
   plot: PlotRect,
   theme: ChartTheme,
   opacity: number,
-  dpr: number
+  dpr: number,
+  labelPlacer: LabelPlacer,
+  endLabels: EndLabelItem[],
+  deferredDataLabels: Array<() => void>
 ): number {
   const cfg = s.config as AreaSeriesConfig;
   const indices = selectLineIndices(s, xScale, plot, cfg.decimation ?? 'm4');
@@ -1022,38 +1365,104 @@ function drawAreaSeries(
   }
 
   const dlCfg = resolveDataLabelConfig(cfg.dataLabels);
-  if (dlCfg && indices.length <= 120) {
+  if (dlCfg) {
+    const pos = dlCfg.position ?? (indices.length > 24 ? 'end' : 'top');
     const fontSize = dlCfg.fontSize ?? Math.max(9.5, theme.fontSize - 1);
     const fontWeight = dlCfg.fontWeight ?? 600;
     const offset = dlCfg.offset ?? 6;
-    ctx.font = `${fontWeight} ${fontSize}px ${theme.monoFontFamily}`;
-    ctx.fillStyle = withAlpha(dlCfg.color ?? theme.text, opacity);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    let lastLabelRight = -Infinity;
-    for (let k = 0; k < indices.length; k++) {
-      const i = indices[k];
-      const x = s.xs[i];
-      const y = s.ys[i];
-      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-      const px = xScale.forward(x);
-      const py = yScale.forward(y);
-      if (px < plot.x || px > plot.x + plot.width) continue;
-      const rawVal = s.y0s && i < s.y0s.length && Number.isFinite(s.y0s[i]) ? y - s.y0s[i] : y;
-      const text = formatDataLabelText(s, dlCfg, {
-        x,
-        y,
-        value: rawVal,
-        index: i,
-        seriesId: s.id,
-        seriesName: s.name,
-        percent: s.isPercentStacked ? rawVal : undefined,
-        meta: s.metas?.[i],
-      });
-      const tw = ctx.measureText(text).width;
-      if (px - tw * 0.5 < lastLabelRight + 6) continue;
-      ctx.fillText(text, snapPixel(px, dpr), snapPixel(Math.max(plot.y + fontSize + 2, py - offset), dpr));
-      lastLabelRight = px + tw * 0.5;
+
+    if (pos === 'end') {
+      for (let k = indices.length - 1; k >= 0; k--) {
+        const i = indices[k];
+        const x = s.xs[i];
+        const y = s.ys[i];
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const px = xScale.forward(x);
+        const py = yScale.forward(y);
+        if (px < plot.x - 1 || px > plot.x + plot.width + 1) continue;
+        if (py < plot.y - 4 || py > plot.y + plot.height + 4) continue;
+        const rawVal = s.y0s && i < s.y0s.length && Number.isFinite(s.y0s[i]) ? y - s.y0s[i] : y;
+        const text = formatDataLabelText(s, dlCfg, {
+          x,
+          y,
+          value: rawVal,
+          index: i,
+          seriesId: s.id,
+          seriesName: s.name,
+          percent: s.isPercentStacked ? rawVal : undefined,
+          meta: s.metas?.[i],
+        });
+        endLabels.push({
+          anchorX: px,
+          anchorY: py,
+          text,
+          accentColor: s.color,
+          textColor: dlCfg.color,
+          fontSize,
+          fontWeight,
+          opacity,
+        });
+        break;
+      }
+    } else if (indices.length <= 120) {
+      const items: Array<{ px: number; py: number; text: string }> = [];
+      for (let k = 0; k < indices.length; k++) {
+        const i = indices[k];
+        const x = s.xs[i];
+        const y = s.ys[i];
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const px = xScale.forward(x);
+        const py = yScale.forward(y);
+        if (px < plot.x || px > plot.x + plot.width || py < plot.y || py > plot.y + plot.height) continue;
+        const rawVal = s.y0s && i < s.y0s.length && Number.isFinite(s.y0s[i]) ? y - s.y0s[i] : y;
+        items.push({
+          px,
+          py,
+          text: formatDataLabelText(s, dlCfg, {
+            x,
+            y,
+            value: rawVal,
+            index: i,
+            seriesId: s.id,
+            seriesName: s.name,
+            percent: s.isPercentStacked ? rawVal : undefined,
+            meta: s.metas?.[i],
+          }),
+        });
+      }
+      if (items.length > 0) {
+        const mode = resolveCollisionMode(dlCfg, 'hide');
+        const plotBounds = { x: plot.x + 2, y: plot.y + 2, width: plot.width - 4, height: plot.height - 4 };
+        deferredDataLabels.push(() => {
+          ctx.setLineDash([]);
+          ctx.font = `${fontWeight} ${fontSize}px ${theme.monoFontFamily}`;
+          const fill = withAlpha(dlCfg.color ?? theme.text, opacity);
+          const th = fontSize + 2;
+          for (let k = 0; k < items.length; k++) {
+            const it = items[k];
+            const tw = ctx.measureText(it.text).width;
+            const prefY = pos === 'bottom' ? it.py + offset : it.py - offset - th;
+            const placed = labelPlacer.place(
+              { x: it.px - tw * 0.5, y: prefY, width: tw, height: th },
+              { mode, bounds: plotBounds, padX: 5, padY: 3 }
+            );
+            if (!placed.placed) continue;
+            drawStyledDataLabel(
+              ctx,
+              it.text,
+              placed.x + tw * 0.5,
+              placed.y + th * 0.5,
+              tw,
+              th,
+              dlCfg,
+              fill,
+              theme,
+              dpr,
+              true
+            );
+          }
+        });
+      }
     }
   }
 
@@ -1069,7 +1478,9 @@ function drawScatterSeries(
   plot: PlotRect,
   theme: ChartTheme,
   opacity: number,
-  dpr: number
+  dpr: number,
+  labelPlacer: LabelPlacer,
+  deferredDataLabels: Array<() => void>
 ): number {
   const cfg = s.config as ScatterSeriesConfig;
   const defaultR = cfg.pointRadius ?? 4;
@@ -1196,23 +1607,45 @@ function drawScatterSeries(
     const fontSize = dlCfg.fontSize ?? Math.max(9.5, theme.fontSize - 1);
     const fontWeight = dlCfg.fontWeight ?? 500;
     const offset = dlCfg.offset ?? 4;
-    ctx.font = `${fontWeight} ${fontSize}px ${theme.monoFontFamily}`;
-    ctx.fillStyle = withAlpha(dlCfg.color ?? theme.text, opacity);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    for (let i = 0; i < labelCoords.length; i++) {
-      const lc = labelCoords[i];
-      const text = formatDataLabelText(s, dlCfg, {
-        x: lc.x,
-        y: lc.y,
-        value: lc.y,
-        index: lc.idx,
-        seriesId: s.id,
-        seriesName: s.name,
-        meta: s.metas?.[lc.idx],
-      });
-      ctx.fillText(text, snapPixel(lc.px, dpr), snapPixel(lc.py - lc.r - offset, dpr));
-    }
+    const mode = resolveCollisionMode(dlCfg, 'hide');
+    const plotBounds = { x: plot.x + 2, y: plot.y + 2, width: plot.width - 4, height: plot.height - 4 };
+    deferredDataLabels.push(() => {
+      ctx.setLineDash([]);
+      ctx.font = `${fontWeight} ${fontSize}px ${theme.monoFontFamily}`;
+      const fill = withAlpha(dlCfg.color ?? theme.text, opacity);
+      const th = fontSize + 2;
+      for (let i = 0; i < labelCoords.length; i++) {
+        const lc = labelCoords[i];
+        const text = formatDataLabelText(s, dlCfg, {
+          x: lc.x,
+          y: lc.y,
+          value: lc.y,
+          index: lc.idx,
+          seriesId: s.id,
+          seriesName: s.name,
+          meta: s.metas?.[lc.idx],
+        });
+        const tw = ctx.measureText(text).width;
+        const placed = labelPlacer.place(
+          { x: lc.px - tw * 0.5, y: lc.py - lc.r - offset - th, width: tw, height: th },
+          { mode, bounds: plotBounds, padX: 4, padY: 2 }
+        );
+        if (!placed.placed) continue;
+        drawStyledDataLabel(
+          ctx,
+          text,
+          placed.x + tw * 0.5,
+          placed.y + th * 0.5,
+          tw,
+          th,
+          dlCfg,
+          fill,
+          theme,
+          dpr,
+          true
+        );
+      }
+    });
   }
 
   ctx.restore();
@@ -1228,7 +1661,9 @@ function drawBarSeries(
   isHorizontal: boolean,
   theme: ChartTheme,
   opacity: number,
-  dpr: number
+  dpr: number,
+  labelPlacer: LabelPlacer,
+  deferredDataLabels: Array<() => void>
 ): number {
   if (!s.bars || s.bars.length === 0) return 0;
   const cfg = s.config as BarSeriesConfig;
@@ -1332,63 +1767,127 @@ function drawBarSeries(
     const fontWeight = dlCfg.fontWeight ?? 600;
     const offset = dlCfg.offset ?? 5;
     const minSize = dlCfg.minSize ?? 18;
-    ctx.font = `${fontWeight} ${fontSize}px ${theme.monoFontFamily}`;
+    const mode = resolveCollisionMode(dlCfg, 'hide');
+    const plotBounds = { x: plot.x + 2, y: plot.y + 2, width: plot.width - 4, height: plot.height - 4 };
 
-    for (let i = 0; i < labelQueue.length; i++) {
-      const { bar, rx, ry, rw, rh } = labelQueue[i];
-      const pct = s.isPercentStacked ? Math.abs(bar.y1 - bar.y0) : undefined;
-      const text = formatDataLabelText(s, dlCfg, {
-        x: bar.x,
-        y: bar.y1,
-        value: bar.rawValue,
-        index: bar.index,
-        seriesId: s.id,
-        seriesName: s.name,
-        category: bar.category,
-        percent: pct,
-        meta: bar.meta,
-      });
+    deferredDataLabels.push(() => {
+      ctx.setLineDash([]);
+      ctx.font = `${fontWeight} ${fontSize}px ${theme.monoFontFamily}`;
+      const th = fontSize + 2;
 
-      const isInside = pos === 'inside' || pos === 'center';
-      if (isInside) {
-        if ((isHorizontal ? rw : rh) < minSize) continue;
+      for (let i = 0; i < labelQueue.length; i++) {
+        const { bar, rx, ry, rw, rh } = labelQueue[i];
+        const pct = s.isPercentStacked ? Math.abs(bar.y1 - bar.y0) : undefined;
+        const text = formatDataLabelText(s, dlCfg, {
+          x: bar.x,
+          y: bar.y1,
+          value: bar.rawValue,
+          index: bar.index,
+          seriesId: s.id,
+          seriesName: s.name,
+          category: bar.category,
+          percent: pct,
+          meta: bar.meta,
+        });
         const tw = ctx.measureText(text).width;
-        if (tw > rw - 4 && !isHorizontal) continue;
-        ctx.fillStyle = withAlpha(dlCfg.color ?? '#ffffff', opacity);
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(text, snapPixel(rx + rw * 0.5, dpr), snapPixel(ry + rh * 0.5, dpr));
-      } else if (isHorizontal) {
-        ctx.fillStyle = withAlpha(dlCfg.color ?? theme.text, opacity);
-        const isPos = bar.rawValue >= 0;
-        const tw = ctx.measureText(text).width;
-        const tx = isPos ? rx + rw + offset : rx - offset;
-        const fitsOutside = isPos ? tx + tw <= plot.x + plot.width - 2 : tx - tw >= plot.x + 2;
-        ctx.textBaseline = 'middle';
-        if (fitsOutside) {
-          ctx.textAlign = isPos ? 'left' : 'right';
-          ctx.fillText(text, snapPixel(tx, dpr), snapPixel(ry + rh * 0.5, dpr));
-        } else if (rw > tw + 8) {
-          ctx.fillStyle = withAlpha(dlCfg.color ?? '#ffffff', opacity);
-          ctx.textAlign = isPos ? 'right' : 'left';
-          ctx.fillText(text, snapPixel(isPos ? rx + rw - offset : rx + offset, dpr), snapPixel(ry + rh * 0.5, dpr));
-        }
-      } else {
-        ctx.fillStyle = withAlpha(dlCfg.color ?? theme.text, opacity);
-        ctx.textAlign = 'center';
-        if (bar.rawValue >= 0) {
-          ctx.textBaseline = 'bottom';
-          ctx.fillText(text, snapPixel(rx + rw * 0.5, dpr), snapPixel(Math.max(plot.y + fontSize + 2, ry - offset), dpr));
-        } else {
-          ctx.textBaseline = 'top';
-          ctx.fillText(
+        const isInside = pos === 'inside' || pos === 'center';
+
+        if (isInside) {
+          if ((isHorizontal ? rw : rh) < minSize) continue;
+          if (tw > rw - 4 && !isHorizontal) continue;
+          const cx = rx + rw * 0.5;
+          const cy = ry + rh * 0.5;
+          const placed = labelPlacer.place(
+            { x: cx - tw * 0.5, y: cy - th * 0.5, width: tw, height: th },
+            { mode, padX: 2, padY: 1 }
+          );
+          if (!placed.placed) continue;
+          drawStyledDataLabel(
+            ctx,
             text,
-            snapPixel(rx + rw * 0.5, dpr),
-            snapPixel(Math.min(plot.y + plot.height - fontSize - 2, ry + rh + offset), dpr)
+            placed.x + tw * 0.5,
+            placed.y + th * 0.5,
+            tw,
+            th,
+            dlCfg,
+            withAlpha(dlCfg.color ?? '#ffffff', opacity),
+            theme,
+            dpr,
+            false
+          );
+        } else if (isHorizontal) {
+          const isPos = bar.rawValue >= 0;
+          const tx = isPos ? rx + rw + offset : rx - offset;
+          const fitsOutside = isPos ? tx + tw <= plot.x + plot.width - 2 : tx - tw >= plot.x + 2;
+          const cy = ry + rh * 0.5;
+          if (fitsOutside) {
+            const bx = isPos ? tx : tx - tw;
+            const placed = labelPlacer.place(
+              { x: bx, y: cy - th * 0.5, width: tw, height: th },
+              { mode, bounds: plotBounds, padX: 3, padY: 2 }
+            );
+            if (!placed.placed) continue;
+            drawStyledDataLabel(
+              ctx,
+              text,
+              placed.x + tw * 0.5,
+              placed.y + th * 0.5,
+              tw,
+              th,
+              dlCfg,
+              withAlpha(dlCfg.color ?? theme.text, opacity),
+              theme,
+              dpr,
+              true
+            );
+          } else if (rw > tw + 8) {
+            const bx = isPos ? rx + rw - offset - tw : rx + offset;
+            const placed = labelPlacer.place(
+              { x: bx, y: cy - th * 0.5, width: tw, height: th },
+              { mode, padX: 2, padY: 1 }
+            );
+            if (!placed.placed) continue;
+            drawStyledDataLabel(
+              ctx,
+              text,
+              placed.x + tw * 0.5,
+              placed.y + th * 0.5,
+              tw,
+              th,
+              dlCfg,
+              withAlpha(dlCfg.color ?? '#ffffff', opacity),
+              theme,
+              dpr,
+              false
+            );
+          }
+        } else {
+          const cx = rx + rw * 0.5;
+          const prefY =
+            bar.rawValue >= 0
+              ? Math.max(plot.y + 2, ry - offset - th)
+              : Math.min(plot.y + plot.height - th - 2, ry + rh + offset);
+          const placed = labelPlacer.place(
+            { x: cx - tw * 0.5, y: prefY, width: tw, height: th },
+            { mode, bounds: plotBounds, padX: 3, padY: 2 }
+          );
+          if (!placed.placed) continue;
+          drawStyledDataLabel(
+            ctx,
+            text,
+            placed.x + tw * 0.5,
+            placed.y + th * 0.5,
+            tw,
+            th,
+            dlCfg,
+            withAlpha(dlCfg.color ?? theme.text, opacity),
+            theme,
+            dpr,
+            true
           );
         }
       }
-    }
+    });
   }
 
   ctx.restore();
@@ -1400,9 +1899,12 @@ function drawHistogramSeries(
   s: CompiledSeries,
   xScale: Scale,
   yScale: Scale,
+  plot: PlotRect,
   theme: ChartTheme,
   opacity: number,
-  dpr: number
+  dpr: number,
+  labelPlacer: LabelPlacer,
+  deferredDataLabels: Array<() => void>
 ): number {
   if (!s.bins || s.bins.length === 0) return 0;
   const cfg = s.config as HistogramSeriesConfig;
@@ -1469,25 +1971,49 @@ function drawHistogramSeries(
     const fontSize = dlCfg.fontSize ?? Math.max(9, theme.fontSize - 1.5);
     const fontWeight = dlCfg.fontWeight ?? 600;
     const offset = dlCfg.offset ?? 4;
-    ctx.font = `${fontWeight} ${fontSize}px ${theme.monoFontFamily}`;
-    ctx.fillStyle = withAlpha(dlCfg.color ?? theme.text, opacity);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    for (let i = 0; i < labelQueue.length; i++) {
-      const { bin, left, top, w } = labelQueue[i];
-      if (w < 16) continue;
-      const text = formatDataLabelText(s, dlCfg, {
-        x: (bin.x0 + bin.x1) * 0.5,
-        y: bin.y1,
-        value: bin.count,
-        index: bin.index,
-        seriesId: s.id,
-        seriesName: s.name,
-        bin,
-      });
-      if (ctx.measureText(text).width > w + 6) continue;
-      ctx.fillText(text, snapPixel(left + w * 0.5, dpr), snapPixel(top - offset, dpr));
-    }
+    const mode = resolveCollisionMode(dlCfg, 'hide');
+    const plotBounds = { x: plot.x + 2, y: plot.y + 2, width: plot.width - 4, height: plot.height - 4 };
+
+    deferredDataLabels.push(() => {
+      ctx.setLineDash([]);
+      ctx.font = `${fontWeight} ${fontSize}px ${theme.monoFontFamily}`;
+      const fill = withAlpha(dlCfg.color ?? theme.text, opacity);
+      const th = fontSize + 2;
+      for (let i = 0; i < labelQueue.length; i++) {
+        const { bin, left, top, w } = labelQueue[i];
+        if (w < 14) continue;
+        const text = formatDataLabelText(s, dlCfg, {
+          x: (bin.x0 + bin.x1) * 0.5,
+          y: bin.y1,
+          value: bin.count,
+          index: bin.index,
+          seriesId: s.id,
+          seriesName: s.name,
+          bin,
+        });
+        const tw = ctx.measureText(text).width;
+        if (tw > w + 8) continue;
+        const cx = left + w * 0.5;
+        const placed = labelPlacer.place(
+          { x: cx - tw * 0.5, y: Math.max(plot.y + 2, top - offset - th), width: tw, height: th },
+          { mode, bounds: plotBounds, padX: 3, padY: 2 }
+        );
+        if (!placed.placed) continue;
+        drawStyledDataLabel(
+          ctx,
+          text,
+          placed.x + tw * 0.5,
+          placed.y + th * 0.5,
+          tw,
+          th,
+          dlCfg,
+          fill,
+          theme,
+          dpr,
+          true
+        );
+      }
+    });
   }
 
   ctx.restore();
@@ -1695,9 +2221,39 @@ function renderForegroundAnnotations(
   theme: ChartTheme,
   categories: readonly string[],
   isHorizontal: boolean,
-  dpr: number
+  dpr: number,
+  labelPlacer: LabelPlacer,
+  bandLabels: readonly { text: string; x: number; y: number; align: CanvasTextAlign }[]
 ): void {
   const hairline = crispLineWidth(1, dpr);
+  const plotBounds = { x: plot.x + 3, y: plot.y + 3, width: Math.max(10, plot.width - 6), height: Math.max(10, plot.height - 6) };
+
+  // Pass 1: Draw all ReferenceLine strokes & PointAnnotation markers behind annotation labels
+  const lineLabels: Array<{
+    text: string;
+    prefX: number;
+    prefY: number;
+    color: string;
+  }> = [];
+  const pointCallouts: Array<{
+    px: number;
+    py: number;
+    r: number;
+    label: string;
+    sublabel?: string;
+    color: string;
+  }> = [];
+  const textNotes: Array<{
+    px: number;
+    py: number;
+    text: string;
+    color?: string;
+    backgroundColor?: string;
+    borderColor?: string;
+    fontSize: number;
+    align: 'left' | 'center' | 'right';
+  }> = [];
+
   for (let i = 0; i < annotations.length; i++) {
     const ann = annotations[i];
     if (ann.type === 'band') continue;
@@ -1722,30 +2278,17 @@ function renderForegroundAnnotations(
         ctx.stroke();
 
         if (ann.label) {
-          ctx.setLineDash([]);
           ctx.font = `600 10.5px ${theme.fontFamily}`;
           const tw = ctx.measureText(ann.label).width;
-          const ly = snapPixel(
+          const bw = snapPixel(tw + 13, dpr);
+          const ly =
             ann.labelPosition === 'end'
-              ? plot.y + plot.height - 22
+              ? plot.y + plot.height - 23
               : ann.labelPosition === 'center'
               ? plot.y + plot.height * 0.5 - 9
-              : plot.y + 6,
-            dpr
-          );
-          const lx = snapPixel(Math.min(plot.x + plot.width - tw - 14, Math.max(plot.x + 4, px + 5)), dpr);
-          const bw = snapPixel(tw + 11, dpr);
-          const bh = snapPixel(18, dpr);
-          ctx.fillStyle = theme.tooltipBackground;
-          ctx.fillRect(lx - 4, ly, bw, bh);
-          ctx.strokeStyle = theme.gridLine;
-          ctx.lineWidth = hairline;
-          ctx.strokeRect(snapStroke(lx - 4, dpr, 1), snapStroke(ly, dpr, 1), bw, bh);
-          ctx.fillStyle = color;
-          ctx.fillRect(lx - 4, ly, 2.5, bh);
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(ann.label, snapPixel(lx + 2, dpr), snapPixel(ly + bh * 0.5, dpr));
+              : plot.y + 6;
+          const lx = Math.min(plot.x + plot.width - bw - 4, Math.max(plot.x + 4, px + 4));
+          lineLabels.push({ text: ann.label, prefX: lx, prefY: ly, color });
         }
       } else {
         const ys = ann.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
@@ -1760,30 +2303,17 @@ function renderForegroundAnnotations(
         ctx.stroke();
 
         if (ann.label) {
-          ctx.setLineDash([]);
           ctx.font = `600 10.5px ${theme.fontFamily}`;
           const tw = ctx.measureText(ann.label).width;
-          const lx = snapPixel(
+          const bw = snapPixel(tw + 13, dpr);
+          const lx =
             ann.labelPosition === 'start'
-              ? plot.x + 8
+              ? plot.x + 6
               : ann.labelPosition === 'center'
-              ? plot.x + (plot.width - tw) * 0.5
-              : plot.x + plot.width - tw - 14,
-            dpr
-          );
-          const ly = snapPixel(Math.max(plot.y + 4, py - 21), dpr);
-          const bw = snapPixel(tw + 11, dpr);
-          const bh = snapPixel(18, dpr);
-          ctx.fillStyle = theme.tooltipBackground;
-          ctx.fillRect(lx - 4, ly, bw, bh);
-          ctx.strokeStyle = theme.gridLine;
-          ctx.lineWidth = hairline;
-          ctx.strokeRect(snapStroke(lx - 4, dpr, 1), snapStroke(ly, dpr, 1), bw, bh);
-          ctx.fillStyle = color;
-          ctx.fillRect(lx - 4, ly, 2.5, bh);
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(ann.label, snapPixel(lx + 2, dpr), snapPixel(ly + bh * 0.5, dpr));
+              ? plot.x + (plot.width - bw) * 0.5
+              : plot.x + plot.width - bw - 6;
+          const ly = py - 21 < plot.y + 3 ? py + 4 : py - 21;
+          lineLabels.push({ text: ann.label, prefX: lx, prefY: ly, color });
         }
       }
     } else if (ann.type === 'point') {
@@ -1794,6 +2324,10 @@ function renderForegroundAnnotations(
       const py = isHorizontal
         ? ys.forward(resolveScaleValue(ann.x, ys, categories))
         : ys.forward(ann.y);
+      if (!Number.isFinite(px) || !Number.isFinite(py)) {
+        ctx.restore();
+        continue;
+      }
       const color = ann.color ?? '#c83e32';
       const r = ann.radius ?? 4;
 
@@ -1812,31 +2346,7 @@ function renderForegroundAnnotations(
       ctx.stroke();
 
       if (ann.label) {
-        ctx.font = `600 10.5px ${theme.fontFamily}`;
-        const labelW = ctx.measureText(ann.label).width;
-        const subW = ann.sublabel ? ctx.measureText(ann.sublabel).width : 0;
-        const boxW = snapPixel(Math.max(labelW, subW) + 16, dpr);
-        const boxH = snapPixel(ann.sublabel ? 32 : 20, dpr);
-        const bx = snapPixel(Math.min(plot.x + plot.width - boxW - 4, Math.max(plot.x + 4, px - boxW * 0.5)), dpr);
-        const by = snapPixel(py - r - boxH - 8 < plot.y ? py + r + 8 : py - r - boxH - 8, dpr);
-
-        ctx.fillStyle = theme.tooltipBackground;
-        ctx.fillRect(bx, by, boxW, boxH);
-        ctx.strokeStyle = theme.tooltipBorder;
-        ctx.lineWidth = hairline;
-        ctx.strokeRect(snapStroke(bx, dpr, 1), snapStroke(by, dpr, 1), boxW, boxH);
-        ctx.fillStyle = color;
-        ctx.fillRect(bx, by, 2.5, boxH);
-
-        ctx.fillStyle = theme.text;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.fillText(ann.label, snapPixel(bx + 8, dpr), snapPixel(by + 4, dpr));
-        if (ann.sublabel) {
-          ctx.fillStyle = theme.textMuted;
-          ctx.font = `400 10px ${theme.monoFontFamily}`;
-          ctx.fillText(ann.sublabel, snapPixel(bx + 8, dpr), snapPixel(by + 17, dpr));
-        }
+        pointCallouts.push({ px, py, r, label: ann.label, sublabel: ann.sublabel, color });
       }
     } else if (ann.type === 'text') {
       const ys = ann.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
@@ -1846,30 +2356,143 @@ function renderForegroundAnnotations(
       const basePy = isHorizontal
         ? ys.forward(resolveScaleValue(ann.x, ys, categories))
         : ys.forward(ann.y);
-      const px = basePx + (ann.offsetX ?? 0);
-      const py = basePy + (ann.offsetY ?? 0);
-      const fontSize = ann.fontSize ?? theme.fontSize;
-      ctx.font = `600 ${fontSize}px ${theme.fontFamily}`;
-      const tw = ctx.measureText(ann.text).width;
-      const boxW = snapPixel(tw + 12, dpr);
-      const boxH = snapPixel(fontSize + 10, dpr);
-      const align = ann.align ?? 'center';
-      const bx = snapPixel(align === 'left' ? px : align === 'right' ? px - boxW : px - boxW * 0.5, dpr);
-      const by = snapPixel(py - boxH * 0.5, dpr);
+      if (!Number.isFinite(basePx) || !Number.isFinite(basePy)) {
+        ctx.restore();
+        continue;
+      }
+      textNotes.push({
+        px: basePx + (ann.offsetX ?? 0),
+        py: basePy + (ann.offsetY ?? 0),
+        text: ann.text,
+        color: ann.color,
+        backgroundColor: ann.backgroundColor,
+        borderColor: ann.borderColor,
+        fontSize: ann.fontSize ?? theme.fontSize,
+        align: ann.align ?? 'center',
+      });
+    }
+    ctx.restore();
+  }
 
-      if (ann.backgroundColor || ann.borderColor) {
-        ctx.fillStyle = ann.backgroundColor ?? theme.tooltipBackground;
+  // Pass 2: Crisp ReferenceBand labels drawn ABOVE curves & reference lines (with soft knockout halo)
+  if (bandLabels.length > 0) {
+    ctx.save();
+    ctx.font = `600 ${theme.fontSize}px ${theme.fontFamily}`;
+    ctx.textBaseline = 'top';
+    const softHalo = withAlpha(theme.plotBackground, 0.78);
+    for (let i = 0; i < bandLabels.length; i++) {
+      const bl = bandLabels[i];
+      ctx.textAlign = bl.align;
+      drawHaloText(ctx, bl.text, snapPixel(bl.x, dpr), snapPixel(bl.y, dpr), theme.text, softHalo, 2.8);
+    }
+    ctx.restore();
+  }
+
+  // Pass 3: Collision-resolved ReferenceLine editorial badges (high-contrast theme.text ink + accent bar)
+  for (let i = 0; i < lineLabels.length; i++) {
+    const ll = lineLabels[i];
+    ctx.save();
+    ctx.font = `600 10.5px ${theme.fontFamily}`;
+    const tw = ctx.measureText(ll.text).width;
+    const bw = snapPixel(tw + 13, dpr);
+    const bh = snapPixel(18, dpr);
+    const placed = labelPlacer.place(
+      { x: ll.prefX, y: ll.prefY, width: bw, height: bh },
+      { mode: 'dodge', bounds: plotBounds, stepY: bh + 3 }
+    );
+    if (placed.placed) {
+      drawEditorialBadge(ctx, ll.text, placed.x, placed.y, bw, bh, ll.color, theme, dpr);
+    }
+    ctx.restore();
+  }
+
+  // Pass 4: Collision-resolved PointAnnotation callouts (with hairline leader line if dodged)
+  for (let i = 0; i < pointCallouts.length; i++) {
+    const pc = pointCallouts[i];
+    ctx.save();
+    ctx.font = `600 10.5px ${theme.fontFamily}`;
+    const labelW = ctx.measureText(pc.label).width;
+    ctx.font = `400 10px ${theme.monoFontFamily}`;
+    const subW = pc.sublabel ? ctx.measureText(pc.sublabel).width : 0;
+    const boxW = snapPixel(Math.max(labelW, subW) + 16, dpr);
+    const boxH = snapPixel(pc.sublabel ? 32 : 20, dpr);
+    const prefX = Math.min(plot.x + plot.width - boxW - 4, Math.max(plot.x + 4, pc.px - boxW * 0.5));
+    const prefY = pc.py - pc.r - boxH - 8 < plot.y ? pc.py + pc.r + 8 : pc.py - pc.r - boxH - 8;
+
+    const placed = labelPlacer.place(
+      { x: prefX, y: prefY, width: boxW, height: boxH },
+      { mode: 'dodge', bounds: plotBounds, stepY: boxH + 4 }
+    );
+    if (placed.placed) {
+      const bx = snapPixel(placed.x, dpr);
+      const by = snapPixel(placed.y, dpr);
+      if (placed.shifted) {
+        const anchorX = Math.max(bx, Math.min(bx + boxW, pc.px));
+        const anchorY = pc.py < by ? by : pc.py > by + boxH ? by + boxH : by + boxH * 0.5;
+        ctx.strokeStyle = withAlpha(pc.color, 0.55);
+        ctx.lineWidth = hairline;
+        ctx.beginPath();
+        ctx.moveTo(snapPixel(pc.px, dpr), snapPixel(pc.py, dpr));
+        ctx.lineTo(snapPixel(anchorX, dpr), snapPixel(anchorY, dpr));
+        ctx.stroke();
+      }
+      ctx.fillStyle = theme.tooltipBackground;
+      ctx.fillRect(bx, by, boxW, boxH);
+      ctx.strokeStyle = theme.tooltipBorder;
+      ctx.lineWidth = hairline;
+      ctx.strokeRect(snapStroke(bx, dpr, 1), snapStroke(by, dpr, 1), boxW, boxH);
+      ctx.fillStyle = pc.color;
+      ctx.fillRect(bx, by, 2.5, boxH);
+
+      ctx.font = `600 10.5px ${theme.fontFamily}`;
+      ctx.fillStyle = theme.text;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(pc.label, snapPixel(bx + 8, dpr), snapPixel(by + 4, dpr));
+      if (pc.sublabel) {
+        ctx.fillStyle = theme.textMuted;
+        ctx.font = `400 10px ${theme.monoFontFamily}`;
+        ctx.fillText(pc.sublabel, snapPixel(bx + 8, dpr), snapPixel(by + 17, dpr));
+      }
+    }
+    ctx.restore();
+  }
+
+  // Pass 5: Collision-resolved TextAnnotations (boxed or crisp haloed)
+  for (let i = 0; i < textNotes.length; i++) {
+    const tn = textNotes[i];
+    ctx.save();
+    ctx.font = `600 ${tn.fontSize}px ${theme.fontFamily}`;
+    const tw = ctx.measureText(tn.text).width;
+    const boxW = snapPixel(tw + 12, dpr);
+    const boxH = snapPixel(tn.fontSize + 10, dpr);
+    const prefX = tn.align === 'left' ? tn.px : tn.align === 'right' ? tn.px - boxW : tn.px - boxW * 0.5;
+    const prefY = tn.py - boxH * 0.5;
+    const placed = labelPlacer.place(
+      { x: prefX, y: prefY, width: boxW, height: boxH },
+      { mode: 'dodge', bounds: plotBounds, stepY: boxH + 3 }
+    );
+    if (placed.placed) {
+      const bx = snapPixel(placed.x, dpr);
+      const by = snapPixel(placed.y, dpr);
+      const fill = tn.color ?? theme.text;
+      if (tn.backgroundColor || tn.borderColor) {
+        ctx.fillStyle = tn.backgroundColor ?? theme.tooltipBackground;
         ctx.fillRect(bx, by, boxW, boxH);
-        if (ann.borderColor) {
-          ctx.strokeStyle = ann.borderColor;
+        if (tn.borderColor) {
+          ctx.strokeStyle = tn.borderColor;
           ctx.lineWidth = hairline;
           ctx.strokeRect(snapStroke(bx, dpr, 1), snapStroke(by, dpr, 1), boxW, boxH);
         }
+        ctx.fillStyle = fill;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tn.text, snapPixel(bx + 6, dpr), snapPixel(by + boxH * 0.5, dpr));
+      } else {
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        drawHaloText(ctx, tn.text, snapPixel(bx + 6, dpr), snapPixel(by + boxH * 0.5, dpr), fill, theme.plotBackground, 3.2);
       }
-      ctx.fillStyle = ann.color ?? theme.text;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(ann.text, snapPixel(bx + 6, dpr), snapPixel(by + boxH * 0.5, dpr));
     }
     ctx.restore();
   }

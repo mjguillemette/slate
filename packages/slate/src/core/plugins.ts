@@ -1,5 +1,6 @@
 import { withAlpha } from './color.js';
 import { crispLineWidth, snapPixel, snapStroke } from './render/canvasRenderer.js';
+import { drawEditorialBadge } from './render/labelPlacer.js';
 import type { ChartPlugin, ColumnarData, NumericArray } from './types.js';
 
 export interface LinearRegressionResult {
@@ -178,7 +179,7 @@ export function createLinearRegressionPlugin(options: LinearRegressionPluginOpti
 
   return {
     id: options.id ?? `slate-ols-${options.seriesId}`,
-    afterData({ ctx, series, xScale, yScale, yRightScale, plot, theme, dpr, isHorizontal }) {
+    afterData({ ctx, series, xScale, yScale, yRightScale, plot, theme, dpr, isHorizontal, placeLabel }) {
       if (isHorizontal) return;
       const target = series.find((s) => s.id === options.seriesId);
       if (!target || !target.visible || target.pointCount < 2) return;
@@ -255,23 +256,20 @@ export function createLinearRegressionPlugin(options: LinearRegressionPluginOpti
         const text = `y = ${reg.slope.toFixed(2)}x ${sign} ${Math.abs(reg.intercept).toFixed(2)}  ·  R² = ${reg.rSquared.toFixed(3)}`;
         ctx.font = `500 10.5px ${theme.monoFontFamily}`;
         const tw = ctx.measureText(text).width;
-        const bx = snapPixel(plot.x + plot.width - tw - 18, dpr);
-        const by = snapPixel(plot.y + 8, dpr);
         const bw = snapPixel(tw + 14, dpr);
         const bh = snapPixel(20, dpr);
-
-        ctx.fillStyle = theme.tooltipBackground;
-        ctx.fillRect(bx, by, bw, bh);
-        ctx.strokeStyle = theme.gridLine;
-        ctx.lineWidth = crispLineWidth(1, dpr);
-        ctx.strokeRect(snapStroke(bx, dpr, 1), snapStroke(by, dpr, 1), bw, bh);
-        ctx.fillStyle = color;
-        ctx.fillRect(bx, by, 2.5, bh);
-
-        ctx.fillStyle = theme.text;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(text, snapPixel(bx + 8, dpr), snapPixel(by + bh * 0.5, dpr));
+        const placed = placeLabel(
+          {
+            x: snapPixel(plot.x + plot.width - bw - 6, dpr),
+            y: snapPixel(plot.y + 8, dpr),
+            width: bw,
+            height: bh,
+          },
+          { mode: 'dodge', bounds: { x: plot.x + 4, y: plot.y + 4, width: plot.width - 8, height: plot.height - 8 } }
+        );
+        if (placed.placed) {
+          drawEditorialBadge(ctx, text, placed.x, placed.y, bw, bh, color, theme, dpr);
+        }
       }
     },
   };
@@ -529,7 +527,8 @@ export function createMovingAveragePlugin(options: MovingAveragePluginOptions): 
 
   return {
     id: options.id ?? `slate-ma-${options.seriesId}-${options.method ?? 'sma'}-${options.window}`,
-    afterData({ ctx, series, xScale, yScale, yRightScale, plot, theme, dpr, isHorizontal }) {
+    hasEndLabel: Boolean(options.label),
+    afterData({ ctx, series, xScale, yScale, yRightScale, plot, dpr, isHorizontal, queueEndLabel }) {
       if (isHorizontal) return;
       const target = series.find((s) => s.id === options.seriesId);
       if (!target || !target.visible || target.pointCount < 2) return;
@@ -582,7 +581,7 @@ export function createMovingAveragePlugin(options: MovingAveragePluginOptions): 
         } else {
           ctx.lineTo(px, py);
         }
-        if (px >= plot.x && px <= plot.x + plot.width) {
+        if (px >= plot.x && px <= plot.x + plot.width + 1) {
           lastPx = px;
           lastPy = py;
         }
@@ -590,15 +589,21 @@ export function createMovingAveragePlugin(options: MovingAveragePluginOptions): 
       ctx.stroke();
       ctx.setLineDash([]);
 
-      if (options.label && Number.isFinite(lastPx) && Number.isFinite(lastPy)) {
-        ctx.font = `600 10px ${theme.monoFontFamily}`;
-        const tw = ctx.measureText(options.label).width;
-        const lx = snapPixel(Math.min(plot.x + plot.width - tw - 6, lastPx + 6), dpr);
-        const ly = snapPixel(Math.max(plot.y + 8, Math.min(plot.y + plot.height - 8, lastPy)), dpr);
-        ctx.fillStyle = color;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(options.label, lx, ly);
+      if (
+        options.label &&
+        Number.isFinite(lastPx) &&
+        Number.isFinite(lastPy) &&
+        lastPy >= plot.y - 4 &&
+        lastPy <= plot.y + plot.height + 4
+      ) {
+        queueEndLabel({
+          anchorX: lastPx,
+          anchorY: lastPy,
+          text: options.label,
+          accentColor: color,
+          fontSize: 10,
+          fontWeight: 600,
+        });
       }
     },
   };
@@ -625,7 +630,7 @@ export function createThresholdHighlightPlugin(
 ): ChartPlugin {
   return {
     id: options.id ?? `slate-threshold-${options.seriesId}-${options.threshold}`,
-    afterData({ ctx, series, xScale, yScale, yRightScale, plot, theme, dpr, isHorizontal }) {
+    afterData({ ctx, series, xScale, yScale, yRightScale, plot, theme, dpr, isHorizontal, placeLabel }) {
       if (isHorizontal) return;
       const target = series.find((s) => s.id === options.seriesId);
       if (!target || !target.visible || target.pointCount < 2) return;
@@ -691,14 +696,22 @@ export function createThresholdHighlightPlugin(
 
         if (options.label) {
           ctx.font = `600 10px ${theme.monoFontFamily}`;
-          ctx.fillStyle = color;
-          ctx.textAlign = 'right';
-          ctx.textBaseline = dir === 'above' ? 'bottom' : 'top';
-          ctx.fillText(
-            options.label,
-            snapPixel(plot.x + plot.width - 6, dpr),
-            snapPixel(dir === 'above' ? sy - 4 : sy + 4, dpr)
+          const tw = ctx.measureText(options.label).width;
+          const bw = snapPixel(tw + 13, dpr);
+          const bh = snapPixel(18, dpr);
+          const prefY = dir === 'above' ? sy - bh - 4 : sy + 4;
+          const placed = placeLabel(
+            {
+              x: snapPixel(plot.x + plot.width - bw - 6, dpr),
+              y: snapPixel(prefY, dpr),
+              width: bw,
+              height: bh,
+            },
+            { mode: 'dodge', bounds: { x: plot.x + 4, y: plot.y + 4, width: plot.width - 8, height: plot.height - 8 } }
           );
+          if (placed.placed) {
+            drawEditorialBadge(ctx, options.label, placed.x, placed.y, bw, bh, color, theme, dpr);
+          }
         }
       }
     },
