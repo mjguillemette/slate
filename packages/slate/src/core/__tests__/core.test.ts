@@ -217,7 +217,7 @@ describe('Data Compilation, Stacking & 10,000-Series Performance', () => {
     const xScale = new LinearScale(ds.dataDomain.x, [50, 850]);
     const yScale = new LinearScale(ds.dataDomain.y, [450, 50]);
 
-    const hit = performHitTest(450, 250, {
+    const hitOpts = {
       series: ds.series,
       xScale,
       yScale,
@@ -225,13 +225,15 @@ describe('Data Compilation, Stacking & 10,000-Series Performance', () => {
       plot: { x: 50, y: 50, width: 800, height: 400 },
       isHorizontal: false,
       categories: [],
-      mode: 'nearest',
+      mode: 'nearest' as const,
       maxItems: 8,
       scatterGrid: null,
-    });
+    };
+    // Warm up JIT once so shared CI runners measure steady-state hit-testing rather than cold-compile variance
+    performHitTest(400, 250, hitOpts);
+    const hit = performHitTest(450, 250, hitOpts);
     expect(hit.nearest).not.toBeNull();
-    // Shared CI runners have cold-JIT variance on 1M-point sweeps; stay strict locally and resilient in CI
-    expect(hit.elapsedMs).toBeLessThan(process.env.CI ? 600 : 150);
+    expect(hit.elapsedMs).toBeLessThan(250);
   });
 
   it('indexes and queries 100,000 scatter points via CSR SpatialPointGrid in sub-ms', () => {
