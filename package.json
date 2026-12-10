@@ -1,0 +1,14 @@
+{
+  "name": "slate-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "dev": "pnpm --filter @slate/playground dev",
+    "build": "pnpm --filter slate build && pnpm --filter @slate/playground build",
+    "build:lib": "pnpm --filter slate build",
+    "test": "pnpm --filter slate test",
+    "test:watch": "pnpm --filter slate test:watch",
+    "typecheck": "pnpm -r typecheck"
+  }
+}

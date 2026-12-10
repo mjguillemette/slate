@@ -1,0 +1,806 @@
+export type NumericArray = Float64Array | Float32Array | Int32Array | Uint32Array | number[];
+
+export type XValue = number | string | Date;
+
+export type ScaleType = 'linear' | 'log' | 'symlog' | 'time' | 'band';
+
+export type SeriesType =
+  | 'line'
+  | 'scatter'
+  | 'area'
+  | 'bar'
+  | 'histogram'
+  | 'boxplot';
+
+export type CurveType = 'linear' | 'monotone' | 'step-before' | 'step-after' | 'step-mid';
+
+export type ScatterShape = 'circle' | 'square' | 'triangle' | 'diamond' | 'cross';
+
+export type Orientation = 'vertical' | 'horizontal';
+
+export type RendererMode = 'auto' | 'canvas' | 'webgl';
+
+export type ActiveRenderer = 'canvas' | 'webgl2' | 'hybrid';
+
+export type TooltipMode = 'nearest' | 'x' | 'point' | 'none';
+
+export type ZoomAxes = 'x' | 'y' | 'xy' | 'none';
+
+export type InteractionMode = 'pan' | 'brush-zoom' | 'brush-select';
+
+export type StackNormalize = 'none' | 'percent';
+
+export type HistogramBinMethod = 'auto' | 'sturges' | 'scott' | 'fd' | 'count' | 'width' | 'edges';
+
+export type HistogramNormalization = 'count' | 'density' | 'probability';
+
+export type BoxPlotWhiskerMode = 'tukey' | 'minmax' | 'percentile';
+
+export interface DataPointObject {
+  x: XValue;
+  y: number | null;
+  y0?: number;
+  size?: number;
+  color?: string;
+  label?: string;
+  meta?: unknown;
+}
+
+export type DataPointTuple = readonly [XValue, number | null];
+
+export interface ColumnarData {
+  /** Monotonic or arbitrary numeric / timestamp x values */
+  x: NumericArray;
+  /** Numeric y values (NaN represents a gap/null) */
+  y: NumericArray;
+  /** Optional baseline y0 values */
+  y0?: NumericArray;
+  /** Optional per-point radius / weight */
+  size?: NumericArray;
+  /** Optional per-point CSS color overrides */
+  color?: readonly string[];
+  /** Optional per-point arbitrary metadata */
+  meta?: readonly unknown[];
+}
+
+export type SeriesDataInput =
+  | readonly DataPointObject[]
+  | readonly DataPointTuple[]
+  | ColumnarData;
+
+export interface BoxPlotRawGroup {
+  /** Category label or numeric x position */
+  x: XValue;
+  /** Raw sample values to compute quartiles, whiskers, and outliers from */
+  values: NumericArray;
+  /** Optional per-sample metadata aligned with values */
+  meta?: readonly unknown[];
+  label?: string;
+}
+
+export interface BoxPlotPrecomputedGroup {
+  x: XValue;
+  min: number;
+  q1: number;
+  median: number;
+  q3: number;
+  max: number;
+  mean?: number;
+  whiskerLow?: number;
+  whiskerHigh?: number;
+  outliers?: ReadonlyArray<number | { value: number; meta?: unknown }>;
+  count?: number;
+  label?: string;
+}
+
+export type BoxPlotDatumInput = BoxPlotRawGroup | BoxPlotPrecomputedGroup;
+
+export type BuiltinThemeName =
+  | 'light'
+  | 'dark'
+  | 'financial'
+  | 'blueprint'
+  | 'warm'
+  | 'high-contrast';
+
+export interface DataLabelContext {
+  x: number;
+  y: number;
+  value: number;
+  index: number;
+  seriesId: string;
+  seriesName: string;
+  category?: string;
+  percent?: number;
+  bin?: HistogramBin;
+  meta?: unknown;
+}
+
+export interface DataLabelConfig {
+  enabled?: boolean;
+  formatter?: (ctx: DataLabelContext) => string;
+  position?: 'auto' | 'top' | 'inside' | 'center' | 'end';
+  color?: string;
+  fontSize?: number;
+  fontWeight?: number | string;
+  offset?: number;
+  /** Minimum bar dimension in px required to draw an inside label (default 18) */
+  minSize?: number;
+}
+
+export interface ItemStylerContext {
+  x: number;
+  y: number;
+  value: number;
+  index: number;
+  seriesId: string;
+  seriesName: string;
+  category?: string;
+  defaultColor: string;
+  meta?: unknown;
+  bin?: HistogramBin;
+}
+
+export interface ItemStyleOverride {
+  color?: string;
+  opacity?: number;
+  strokeColor?: string;
+  strokeWidth?: number;
+  pointRadius?: number;
+}
+
+export interface AreaGradientConfig {
+  fromOpacity?: number;
+  toOpacity?: number;
+  fromColor?: string;
+  toColor?: string;
+}
+
+export interface CrosshairConfig {
+  x?: boolean;
+  y?: boolean;
+  color?: string;
+  lineWidth?: number;
+  lineDash?: readonly number[];
+  /** Render live coordinate readout pills on the X/Y axis spines */
+  labels?: boolean;
+  labelBackground?: string;
+  labelColor?: string;
+}
+
+export interface BaseSeriesConfig {
+  id: string;
+  name?: string;
+  type: SeriesType;
+  color?: string;
+  opacity?: number;
+  visible?: boolean;
+  yAxisId?: 'left' | 'right';
+  zIndex?: number;
+  /** Optional metadata attached to the series */
+  meta?: unknown;
+  /** Whether to show in legend (defaults to true) */
+  showInLegend?: boolean;
+  /** Custom value formatter used by default tooltips, legends, and data labels */
+  valueFormatter?: (value: number, item?: HoverItem) => string;
+  /** Render direct value labels on bars, points, bins, or line endpoints */
+  dataLabels?: boolean | DataLabelConfig;
+  /** Dynamic per-datum style callback (bars, scatter points, markers, histogram bins) */
+  itemStyler?: (ctx: ItemStylerContext) => ItemStyleOverride | void;
+}
+
+export interface LineSeriesConfig extends BaseSeriesConfig {
+  type: 'line';
+  data: SeriesDataInput;
+  lineWidth?: number;
+  lineDash?: readonly number[];
+  curve?: CurveType;
+  connectNulls?: boolean;
+  showPoints?: boolean;
+  pointRadius?: number;
+  pointShape?: ScatterShape;
+  /** Optional marker fill color (set to theme background for hollow rings) */
+  pointFillColor?: string;
+  /** Optional marker stroke color */
+  pointStrokeColor?: string;
+  /** Marker stroke width in px (default 1.5 when pointStrokeColor is set) */
+  pointStrokeWidth?: number;
+  /** Enable M4 / LTTB level-of-detail decimation (defaults to 'm4') */
+  decimation?: 'm4' | 'lttb' | 'none';
+}
+
+export interface AreaSeriesConfig extends BaseSeriesConfig {
+  type: 'area';
+  data: SeriesDataInput;
+  lineWidth?: number;
+  lineDash?: readonly number[];
+  fillOpacity?: number;
+  gradient?: boolean | AreaGradientConfig;
+  curve?: CurveType;
+  connectNulls?: boolean;
+  baseline?: 'zero' | 'min' | number;
+  stackGroup?: string;
+  stackNormalize?: StackNormalize;
+  showPoints?: boolean;
+  pointRadius?: number;
+  pointShape?: ScatterShape;
+  pointFillColor?: string;
+  pointStrokeColor?: string;
+  pointStrokeWidth?: number;
+  decimation?: 'm4' | 'lttb' | 'none';
+}
+
+export interface ScatterSeriesConfig extends BaseSeriesConfig {
+  type: 'scatter';
+  data: SeriesDataInput;
+  pointRadius?: number;
+  shape?: ScatterShape;
+  strokeColor?: string;
+  strokeWidth?: number;
+  /** Map point size field to pixel radius range [minR, maxR] */
+  sizeRange?: readonly [number, number];
+}
+
+export interface BarSeriesConfig extends BaseSeriesConfig {
+  type: 'bar';
+  data: SeriesDataInput;
+  orientation?: Orientation;
+  stackGroup?: string;
+  stackNormalize?: StackNormalize;
+  barWidth?: number;
+  barPadding?: number;
+  borderRadius?: number;
+  strokeColor?: string;
+  strokeWidth?: number;
+}
+
+export interface HistogramSeriesConfig extends BaseSeriesConfig {
+  type: 'histogram';
+  /** Raw numeric sample values */
+  values: NumericArray;
+  binMethod?: HistogramBinMethod;
+  binCount?: number;
+  binWidth?: number;
+  binEdges?: readonly number[];
+  normalization?: HistogramNormalization;
+  stackGroup?: string;
+  stackNormalize?: StackNormalize;
+  barPadding?: number;
+  borderRadius?: number;
+  strokeColor?: string;
+  strokeWidth?: number;
+  /** Optional explicit value domain [min, max] for binning */
+  valueRange?: readonly [number, number];
+}
+
+export interface BoxPlotSeriesConfig extends BaseSeriesConfig {
+  type: 'boxplot';
+  data: readonly BoxPlotDatumInput[];
+  orientation?: Orientation;
+  whiskerMode?: BoxPlotWhiskerMode;
+  /** Tukey IQR multiplier (default 1.5) */
+  whiskerMultiplier?: number;
+  /** Percentile whisker bounds when whiskerMode === 'percentile' (default [5, 95]) */
+  whiskerPercentiles?: readonly [number, number];
+  showOutliers?: boolean;
+  showMean?: boolean;
+  showNotch?: boolean;
+  jitterOutliers?: boolean;
+  boxWidth?: number;
+  outlierRadius?: number;
+  outlierColor?: string;
+  medianColor?: string;
+  meanColor?: string;
+  fillOpacity?: number;
+  strokeWidth?: number;
+}
+
+export type SeriesConfig =
+  | LineSeriesConfig
+  | AreaSeriesConfig
+  | ScatterSeriesConfig
+  | BarSeriesConfig
+  | HistogramSeriesConfig
+  | BoxPlotSeriesConfig;
+
+export interface AxisConfig {
+  type?: ScaleType;
+  label?: string;
+  min?: number | 'auto' | 'dataMin';
+  max?: number | 'auto' | 'dataMax';
+  nice?: boolean;
+  tickCount?: number;
+  /** Explicit numeric tick values overriding automatic tick generation */
+  tickValues?: readonly number[];
+  tickFormat?: (value: number | string, index: number) => string;
+  grid?: boolean;
+  visible?: boolean;
+  /** Show/hide the axis spine line */
+  axisLine?: boolean;
+  /** Show/hide tick dashes */
+  tickLine?: boolean;
+  /** Invert axis direction (e.g. top-to-bottom depth charts or rankings) */
+  invert?: boolean;
+  /** Clamp pan/zoom domain to data bounds (true) or explicit [min, max] limits */
+  domainClamp?: boolean | readonly [number, number];
+  /** For Y axes: automatically re-fit Y range to visible X window when zooming/panning */
+  autoScaleOnZoom?: boolean;
+  /** For time axes */
+  timezone?: 'utc' | 'local';
+  /** For log/symlog axes */
+  logBase?: number;
+  symlogConstant?: number;
+  /** For band axes */
+  paddingInner?: number;
+  paddingOuter?: number;
+  /** Padding ratio added to auto domain (default 0.05 for y, 0 for x) */
+  domainPadding?: number;
+  /** Explicit ordered categories for band axes */
+  categories?: readonly string[];
+  /** Rotate tick labels in degrees */
+  tickRotation?: number;
+  /** Override axis spine & tick mark stroke color */
+  color?: string;
+  /** Override tick label text color */
+  tickColor?: string;
+  /** Override axis title text color */
+  labelColor?: string;
+  /** Length of tick dash marks in px (default 4) */
+  tickSize?: number;
+  /** Override tick label font size in px */
+  fontSize?: number;
+  /** Control axis title casing (defaults to theme.axisLabelUppercase ?? true) */
+  labelTransform?: 'uppercase' | 'none';
+  /** Optional formatter dedicated to tooltips & crosshair readouts */
+  tooltipFormat?: (value: number | string) => string;
+}
+
+export interface GridConfig {
+  x?: boolean;
+  y?: boolean;
+  dashed?: boolean;
+  /** Custom dash pattern for gridlines (e.g. [2, 4]) */
+  lineDash?: readonly number[];
+  /** Custom gridline color override */
+  color?: string;
+  /** Gridline stroke width in CSS px (default 1) */
+  lineWidth?: number;
+  /** Optional opacity multiplier applied to gridlines */
+  opacity?: number;
+}
+
+export interface Padding {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+export interface PlotRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface ZoomPanConfig {
+  enabled?: boolean;
+  axes?: ZoomAxes;
+  wheelZoom?: boolean;
+  dragPan?: boolean;
+  pinchZoom?: boolean;
+  shiftBrushZoom?: boolean;
+  doubleClickReset?: boolean;
+  inertia?: boolean;
+  minZoom?: number;
+  maxZoom?: number;
+  mode?: InteractionMode;
+}
+
+export interface ReferenceLineAnnotation {
+  id: string;
+  type: 'line';
+  axis: 'x' | 'y';
+  yAxisId?: 'left' | 'right';
+  value: XValue;
+  label?: string;
+  labelPosition?: 'start' | 'center' | 'end';
+  color?: string;
+  lineWidth?: number;
+  lineDash?: readonly number[];
+  opacity?: number;
+  meta?: unknown;
+}
+
+export interface ReferenceBandAnnotation {
+  id: string;
+  type: 'band';
+  axis: 'x' | 'y';
+  yAxisId?: 'left' | 'right';
+  from: XValue;
+  to: XValue;
+  label?: string;
+  color?: string;
+  opacity?: number;
+  borderColor?: string;
+  borderWidth?: number;
+  meta?: unknown;
+}
+
+export interface PointAnnotationConfig {
+  id: string;
+  type: 'point';
+  x: XValue;
+  y: number;
+  yAxisId?: 'left' | 'right';
+  label?: string;
+  sublabel?: string;
+  color?: string;
+  radius?: number;
+  meta?: unknown;
+}
+
+export interface TextAnnotationConfig {
+  id: string;
+  type: 'text';
+  x: XValue;
+  y: number;
+  yAxisId?: 'left' | 'right';
+  text: string;
+  color?: string;
+  backgroundColor?: string;
+  borderColor?: string;
+  fontSize?: number;
+  align?: 'left' | 'center' | 'right';
+  offsetX?: number;
+  offsetY?: number;
+  meta?: unknown;
+}
+
+export type AnnotationConfig =
+  | ReferenceLineAnnotation
+  | ReferenceBandAnnotation
+  | PointAnnotationConfig
+  | TextAnnotationConfig;
+
+export interface ChartTheme {
+  name: string;
+  background: string;
+  plotBackground: string;
+  text: string;
+  textMuted: string;
+  axisLine: string;
+  gridLine: string;
+  crosshair: string;
+  selectionFill: string;
+  selectionStroke: string;
+  tooltipBackground: string;
+  tooltipBorder: string;
+  tooltipText: string;
+  tooltipShadow: string;
+  fontFamily: string;
+  monoFontFamily: string;
+  fontSize: number;
+  palette: readonly string[];
+  /** Optional subtle border around the plot frame */
+  plotBorder?: string;
+  /** Uppercase axis titles by default (Swiss editorial convention) */
+  axisLabelUppercase?: boolean;
+  /** Corner radius in px for default tooltips (0 for sharp architectural geometry) */
+  tooltipRadius?: number;
+}
+
+export type ThemeInput = BuiltinThemeName | Partial<ChartTheme>;
+
+export interface ViewportDomain {
+  x: [number, number];
+  y: [number, number];
+  yRight?: [number, number];
+}
+
+export interface HistogramBin {
+  index: number;
+  x0: number;
+  x1: number;
+  count: number;
+  density: number;
+  probability: number;
+  value: number;
+  y0: number;
+  y1: number;
+}
+
+export interface BoxPlotOutlier {
+  value: number;
+  index: number;
+  jitterOffset: number;
+  meta?: unknown;
+}
+
+export interface BoxPlotComputed {
+  index: number;
+  x: number;
+  category?: string;
+  label?: string;
+  min: number;
+  q1: number;
+  median: number;
+  q3: number;
+  max: number;
+  mean: number;
+  iqr: number;
+  whiskerLow: number;
+  whiskerHigh: number;
+  notchLow: number;
+  notchHigh: number;
+  count: number;
+  outliers: BoxPlotOutlier[];
+}
+
+export interface CompiledBarRect {
+  index: number;
+  x: number;
+  category?: string;
+  y0: number;
+  y1: number;
+  rawValue: number;
+  /** Fraction offset within category band for grouped bars */
+  groupIndex: number;
+  groupCount: number;
+  meta?: unknown;
+}
+
+export interface CompiledSeries {
+  id: string;
+  name: string;
+  type: SeriesType;
+  config: SeriesConfig;
+  color: string;
+  rgba: readonly [number, number, number, number];
+  opacity: number;
+  /** Effective lineWidth override from SeriesStyleOverride (if set) */
+  lineWidthOverride?: number;
+  /** Whether this series belongs to a 100%-normalized stack group */
+  isPercentStacked?: boolean;
+  visible: boolean;
+  yAxisId: 'left' | 'right';
+  zIndex: number;
+  showInLegend: boolean;
+  /** Compact columnar numeric buffers */
+  xs: Float64Array;
+  ys: Float64Array;
+  y0s: Float64Array | null;
+  sizes: Float32Array | null;
+  pointColors: readonly string[] | null;
+  metas: readonly unknown[] | null;
+  pointCount: number;
+  isMonotonicX: boolean;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  /** Populated for histogram series */
+  bins?: HistogramBin[];
+  /** Populated for bar series */
+  bars?: CompiledBarRect[];
+  /** Populated for boxplot series */
+  boxes?: BoxPlotComputed[];
+  /** Series index in current compiled array */
+  seriesIndex: number;
+}
+
+export interface HoverItem {
+  seriesId: string;
+  seriesName: string;
+  seriesType: SeriesType;
+  color: string;
+  index: number;
+  x: number;
+  y: number;
+  xLabel?: string;
+  pixelX: number;
+  pixelY: number;
+  distance: number;
+  meta?: unknown;
+  /** Extra info for stacked bars / histograms / boxplots */
+  bar?: { y0: number; y1: number; value: number; percent?: number };
+  bin?: HistogramBin;
+  box?: BoxPlotComputed;
+  outlier?: BoxPlotOutlier;
+}
+
+export interface HoverState {
+  active: boolean;
+  pointer: { x: number; y: number } | null;
+  dataCoords: { x: number; y: number; yRight?: number } | null;
+  nearest: HoverItem | null;
+  items: HoverItem[];
+  totalMatched: number;
+  pinned: boolean;
+}
+
+export interface SelectionState {
+  seriesIds: string[];
+  points: Array<{ seriesId: string; index: number; x: number; y: number; meta?: unknown }>;
+  brushRange: { x?: [number, number]; y?: [number, number] } | null;
+}
+
+export interface RenderMetrics {
+  fps: number;
+  lastFrameMs: number;
+  hitTestMs: number;
+  compileMs: number;
+  activeRenderer: ActiveRenderer;
+  totalSeries: number;
+  visibleSeries: number;
+  totalPoints: number;
+  drawnPoints: number;
+  webglSupported: boolean;
+}
+
+export interface SeriesStyleOverride {
+  color?: string;
+  opacity?: number;
+  lineWidth?: number;
+  name?: string;
+}
+
+export interface ChartSavedState {
+  version: 1;
+  viewport: {
+    x?: [number, number];
+    y?: [number, number];
+    yRight?: [number, number];
+    isZoomed: boolean;
+  };
+  visibility: Record<string, boolean>;
+  soloSeriesId: string | null;
+  seriesOverrides: Record<string, SeriesStyleOverride>;
+  annotations: AnnotationConfig[];
+  selection: {
+    seriesIds: string[];
+    points: Array<{ seriesId: string; index: number }>;
+    brushRange?: { x?: [number, number]; y?: [number, number] } | null;
+  };
+  options?: {
+    renderer?: RendererMode;
+    theme?: string;
+  };
+}
+
+export interface ExportImageOptions {
+  format?: 'png' | 'jpeg' | 'webp';
+  quality?: number;
+  /** Target pixel density multiplier (default 2; rendered natively without upscaling) */
+  pixelRatio?: number;
+  /** Optional custom CSS width in px for print/report exports */
+  width?: number;
+  /** Optional custom CSS height in px for print/report exports */
+  height?: number;
+  backgroundColor?: string;
+  title?: string;
+  subtitle?: string;
+  /** Editorial source / caption line rendered along the bottom edge */
+  footer?: string;
+  /** Subtle diagonal or corner watermark text */
+  watermark?: string;
+  includeLegend?: boolean;
+  filename?: string;
+}
+
+export interface ExportSVGOptions {
+  /** Optional custom width in px */
+  width?: number;
+  /** Optional custom height in px */
+  height?: number;
+  title?: string;
+  subtitle?: string;
+  footer?: string;
+  backgroundColor?: string;
+  includeLegend?: boolean;
+  filename?: string;
+}
+
+export interface PluginDrawContext {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  plot: PlotRect;
+  dpr: number;
+  theme: ChartTheme;
+  series: readonly CompiledSeries[];
+  xScale: {
+    readonly type: ScaleType;
+    readonly domain: readonly [number, number];
+    readonly range: readonly [number, number];
+    forward(value: number): number;
+    invert(pixel: number): number;
+    format(value: number): string;
+  };
+  yScale: {
+    readonly type: ScaleType;
+    readonly domain: readonly [number, number];
+    readonly range: readonly [number, number];
+    forward(value: number): number;
+    invert(pixel: number): number;
+    format(value: number): string;
+  };
+  yRightScale: {
+    readonly type: ScaleType;
+    readonly domain: readonly [number, number];
+    readonly range: readonly [number, number];
+    forward(value: number): number;
+    invert(pixel: number): number;
+    format(value: number): string;
+  } | null;
+  isHorizontal: boolean;
+  categories: readonly string[];
+  dataToPixel(x: XValue, y: number, yAxisId?: 'left' | 'right'): { x: number; y: number };
+  pixelToData(px: number, py: number): { x: number; y: number; yRight?: number };
+}
+
+export interface ChartPlugin {
+  readonly id: string;
+  /** Draw inside clipped plot rect BEFORE series marks (e.g., confidence bands, custom zones) */
+  beforeData?(context: PluginDrawContext): void;
+  /** Draw inside clipped plot rect AFTER series marks (e.g., regression lines, error bars, labels) */
+  afterData?(context: PluginDrawContext): void;
+  /** Draw on the fast interaction overlay canvas (e.g., custom cursors, measure tools) */
+  afterOverlay?(context: PluginDrawContext & { hover: HoverState; selection: SelectionState }): void;
+}
+
+export interface ChartConfig {
+  series?: readonly SeriesConfig[];
+  xAxis?: AxisConfig;
+  yAxis?: AxisConfig;
+  yAxisRight?: AxisConfig;
+  grid?: GridConfig | boolean;
+  theme?: ThemeInput;
+  renderer?: RendererMode;
+  /** Optional explicit device pixel ratio override (defaults to exact window.devicePixelRatio) */
+  pixelRatio?: number;
+  /** Auto-engage WebGL2 above this total vertex or series threshold */
+  webglThreshold?: {
+    vertices?: number;
+    series?: number;
+  };
+  tooltipMode?: TooltipMode;
+  /** Max items returned in crosshair 'x' mode */
+  tooltipMaxItems?: number;
+  zoomPan?: ZoomPanConfig | boolean;
+  padding?: Partial<Padding>;
+  annotations?: readonly AnnotationConfig[];
+  /** Custom Canvas 2D drawing & analysis plugins */
+  plugins?: readonly ChartPlugin[];
+  initialState?: Partial<ChartSavedState>;
+  /** Controlled viewport domain override */
+  viewport?: Partial<ViewportDomain>;
+  /** Callbacks for controlled state & external store synchronization */
+  onViewportChange?: (domain: ViewportDomain, isZoomed: boolean) => void;
+  onHoverChange?: (hover: HoverState) => void;
+  onSelectionChange?: (selection: SelectionState) => void;
+  onAnnotationsChange?: (annotations: readonly AnnotationConfig[]) => void;
+  onStateChange?: (state: ChartSavedState) => void;
+  /** Title rendered on export or header */
+  title?: string;
+  /** Optional subtitle used on exports or metadata */
+  subtitle?: string;
+  /** Draw a crisp DPR-snapped frame border around the plot area */
+  plotBorder?: boolean | { color?: string; width?: number };
+  /** High-performance dimming opacity for non-hovered series on legend/chart emphasis */
+  dimOpacity?: number;
+  /** Show crosshair line & optional axis coordinate badges on hover */
+  crosshair?: boolean | CrosshairConfig;
+}
+
+export type StoreTopic =
+  | 'data'
+  | 'viewport'
+  | 'hover'
+  | 'selection'
+  | 'legend'
+  | 'annotations'
+  | 'layout'
+  | 'metrics'
+  | 'state'
+  | 'theme';
