@@ -13,7 +13,7 @@ import {
   YAxis,
   createSyncGroup,
   useSelection,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { generateSyncedTimeSeries } from '../../data/generators';
 import { ApiTable, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';

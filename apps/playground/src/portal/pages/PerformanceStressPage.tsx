@@ -7,7 +7,7 @@ import {
   Tooltip,
   useChartMetrics,
   type RendererMode,
-} from 'slate';
+} from '@mjguillemette/slate';
 import {
   generateHighFreqTimeSeries,
   generateMassiveLineSeries,

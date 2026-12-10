@@ -4,6 +4,7 @@ import {
   ChartCanvas,
   ChartProvider,
   ChartToolbar,
+  ContextMenu,
   Legend,
   LineSeries,
   ReferenceBand,
@@ -14,7 +15,7 @@ import {
   YAxis,
   createMovingAveragePlugin,
   type BuiltinThemeName,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { Callout, DocExample, DocPage } from '../components';
 import { DOC_PAGES, type PageId } from '../navigation';
 
@@ -28,6 +29,7 @@ export function OverviewPage({
   const [themeOverride, setThemeOverride] = useState<BuiltinThemeName | null>(null);
   const [showCrossLabels, setShowCrossLabels] = useState(true);
   const [showEma, setShowEma] = useState(true);
+  const [showCanvasTitle, setShowCanvasTitle] = useState(false);
 
   useEffect(() => {
     setThemeOverride(null);
@@ -73,13 +75,13 @@ export function OverviewPage({
   const code = `import {
   ChartProvider, ChartCanvas, ChartToolbar, XAxis, YAxis,
   AreaSeries, LineSeries, ReferenceBand, ReferenceLine,
-  Tooltip, Legend, createMovingAveragePlugin,
-} from 'slate';
+  Tooltip, ContextMenu, Legend, createMovingAveragePlugin,
+} from '@mjguillemette/slate';
 
 export function TelemetryOverview({ data }) {
   return (
     <ChartProvider
-      theme="${activeTheme}"
+      theme="${activeTheme}"${showCanvasTitle ? `\n      title="Quarterly Revenue Throughput"\n      subtitle="Sprint weeks 0–40 · right-click canvas for ContextMenu"` : ''}
       tooltipMode="x"
       crosshair={{ x: true, y: ${showCrossLabels}, labels: ${showCrossLabels} }}
       plugins={${showEma ? `[createMovingAveragePlugin({ seriesId: 'primary', window: 7, method: 'ema', color: '${emaColor}', lineDash: [4, 3], label: 'EMA(7)' })]` : '[]'}}
@@ -93,6 +95,7 @@ export function TelemetryOverview({ data }) {
         <AreaSeries id="baseline" name="Committed ARR" data={data.target} curve="monotone" fillOpacity={0.18} />
         <LineSeries id="primary" name="Net Revenue" data={data.rev} curve="monotone" lineWidth={2.2} dataLabels={{ position: 'end', formatter: ({ value }) => \`$\${value}k\` }} />
         <Tooltip showTotal />
+        <ContextMenu exportFilename="slate-overview" />
       </ChartCanvas>
       <Legend showHoverValues />
     </ChartProvider>
@@ -126,7 +129,7 @@ export function TelemetryOverview({ data }) {
         id="quick-demo"
         kicker="Interactive Live Showcase"
         title="Editorial Clarity Meets High-Throughput Architecture"
-        description="Hover to inspect synchronized crosshair axis readout badges and live legend hover values; drag to pan, scroll to zoom, or toggle themes and built-in plugins."
+        description="Hover for synchronized crosshair axis badges and live legend values; drag to pan, scroll to zoom, or right-click anywhere on the plot for Slate's context menu."
         code={code}
         controls={
           <>
@@ -160,6 +163,13 @@ export function TelemetryOverview({ data }) {
               >
                 EMA(7) Plugin
               </button>
+              <button
+                type="button"
+                className={`seg-btn ${showCanvasTitle ? 'active' : ''}`}
+                onClick={() => setShowCanvasTitle((v) => !v)}
+              >
+                Live Title
+              </button>
             </div>
           </>
         }
@@ -169,7 +179,8 @@ export function TelemetryOverview({ data }) {
           tooltipMode="x"
           crosshair={{ x: true, y: showCrossLabels, labels: showCrossLabels }}
           plugins={plugins}
-          title="Slate Telemetry Overview"
+          title={showCanvasTitle ? 'Quarterly Revenue Throughput' : undefined}
+          subtitle={showCanvasTitle ? 'Sprint weeks 0–40 · right-click canvas for ContextMenu' : undefined}
         >
           <div
             style={{
@@ -182,9 +193,9 @@ export function TelemetryOverview({ data }) {
               gap: 10,
             }}
           >
-            <ChartToolbar exportFilename="slate-overview" />
+            <ChartToolbar exportFilename="slate-overview" exportOptions={{ title: 'Slate Telemetry Overview' }} />
             <div className="plot-surface" style={{ borderColor: THEMES[activeTheme].gridLine }}>
-              <ChartCanvas height={310}>
+              <ChartCanvas height={showCanvasTitle ? 350 : 310}>
                 <XAxis label="Sprint Week" />
                 <YAxis label="Throughput ($k)" tickFormat={(v) => `$${v}k`} domainPadding={0.12} />
                 <ReferenceBand axis="x" from={18} to={23} label="Peak Launch" opacity={0.11} />
@@ -205,6 +216,7 @@ export function TelemetryOverview({ data }) {
                   dataLabels={{ position: 'end', offset: 9, formatter: ({ value }) => `$${value}k` }}
                 />
                 <Tooltip showTotal />
+                <ContextMenu exportFilename="slate-overview" />
               </ChartCanvas>
             </div>
             <Legend showHoverValues />

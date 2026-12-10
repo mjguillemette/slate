@@ -13,7 +13,7 @@ import {
   YAxis,
   createLinearRegressionPlugin,
   createThresholdHighlightPlugin,
-} from 'slate';
+} from '@mjguillemette/slate';
 import {
   createRng,
   gaussian,

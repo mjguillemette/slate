@@ -10,7 +10,7 @@ import {
   type BoxPlotPrecomputedGroup,
   type BoxPlotWhiskerMode,
   type Orientation,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { generateBoxPlotGroups } from '../../data/generators';
 import { ApiTable, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
@@ -111,8 +111,8 @@ export function BoxPlotPage({
           </>
         }
       >
-        <ChartProvider theme={theme} tooltipMode="nearest" title="Tukey Box Plot">
-          <ChartToolbar exportFilename="slate-boxplot" />
+        <ChartProvider theme={theme} tooltipMode="nearest">
+          <ChartToolbar exportFilename="slate-boxplot" exportOptions={{ title: 'Tukey Box Plot' }} />
           <div className="plot-surface">
             <ChartCanvas height={330}>
               {orientation === 'vertical' ? (

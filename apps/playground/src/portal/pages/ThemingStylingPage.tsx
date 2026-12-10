@@ -15,7 +15,7 @@ import {
   createTheme,
   type BuiltinThemeName,
   type PaletteName,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { ApiTable, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
 
@@ -137,7 +137,7 @@ export function ThemingStylingPage({
         kicker="Composable Theme Tokens"
         title="Live Custom Theme Builder with createTheme()"
         description="Start from any built-in preset and override palette, plotBorder, tooltipRadius, axisLabelUppercase, or any typography/color token cleanly."
-        code={`import { createTheme, PALETTES } from 'slate';
+        code={`import { createTheme, PALETTES } from '@mjguillemette/slate';
 
 const brandTheme = createTheme('${builderBase}', {
   name: '${builderBase}-custom',

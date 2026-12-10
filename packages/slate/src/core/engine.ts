@@ -91,12 +91,42 @@ export interface PlotClickEvent {
   altKey: boolean;
 }
 
+export interface PlotContextMenuEvent {
+  clientX: number;
+  clientY: number;
+  pointer: { x: number; y: number };
+  inPlot: boolean;
+  dataCoords: { x: number; y: number; yRight?: number };
+  nearest: HoverState['nearest'];
+  items: HoverState['items'];
+  shiftKey: boolean;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+}
+
 const DEFAULT_PADDING: Padding = {
   top: 20,
   right: 24,
   bottom: 42,
   left: 56,
 };
+
+function shallowBoolRecordEqual(
+  a: Readonly<Record<string, boolean>> | undefined,
+  b: Readonly<Record<string, boolean>> | undefined
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i];
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
 
 const EMPTY_HOVER: HoverState = {
   active: false,
@@ -256,6 +286,7 @@ export class ChartEngine {
   private frameTimestamps: number[] = [];
   private lastMetricsEmitTime = 0;
   private clickListeners = new Set<(event: PlotClickEvent) => void>();
+  private contextMenuListeners = new Set<(event: PlotContextMenuEvent) => void>();
 
   // Fine-grained store listeners & cached snapshots (for useSyncExternalStore referential stability!)
   private listeners = new Map<StoreTopic, Set<() => void>>();
@@ -346,6 +377,13 @@ export class ChartEngine {
     };
   }
 
+  onContextMenu(listener: (event: PlotContextMenuEvent) => void): () => void {
+    this.contextMenuListeners.add(listener);
+    return () => {
+      this.contextMenuListeners.delete(listener);
+    };
+  }
+
   private emit(topics: StoreTopic[]): void {
     for (let i = 0; i < topics.length; i++) {
       const topic = topics[i];
@@ -361,7 +399,7 @@ export class ChartEngine {
   }
 
   getViewportSnapshot = (): ViewportSnapshot => {
-    this.flushPendingCompile();
+    this.flushPendingCompile(true);
     if (!this.cachedViewportSnap) {
       this.cachedViewportSnap = {
         domain: this.getActiveDomain(),
@@ -383,7 +421,7 @@ export class ChartEngine {
   getMetricsSnapshot = (): RenderMetrics => this.metrics;
 
   getLegendSnapshot = (): LegendSnapshot => {
-    this.flushPendingCompile();
+    this.flushPendingCompile(true);
     if (!this.cachedLegendSnap) {
       const hiddenIds = new Set<string>();
       let visibleCount = 0;
@@ -442,12 +480,12 @@ export class ChartEngine {
   }
 
   getCompiledDataset(): CompiledDataset {
-    this.flushPendingCompile();
+    this.flushPendingCompile(true);
     return this.dataset;
   }
 
   getScales(): { x: Scale; y: Scale; yRight: Scale | null } {
-    this.flushPendingCompile();
+    this.flushPendingCompile(true);
     return { x: this.xScale, y: this.yScale, yRight: this.yRightScale };
   }
 
@@ -464,7 +502,7 @@ export class ChartEngine {
   }
 
   dataToPixel(x: number | string | Date, y: number, yAxisId: 'left' | 'right' = 'left'): { x: number; y: number } {
-    this.flushPendingCompile();
+    this.flushPendingCompile(true);
     const ys = yAxisId === 'right' && this.yRightScale ? this.yRightScale : this.yScale;
     if (this.dataset.isHorizontal) {
       const numCat = resolveScaleValue(x, ys, this.dataset.categories);
@@ -481,7 +519,7 @@ export class ChartEngine {
   }
 
   pixelToData(px: number, py: number): { x: number; y: number; yRight?: number } {
-    this.flushPendingCompile();
+    this.flushPendingCompile(true);
     return {
       x: this.xScale.invert(px),
       y: this.yScale.invert(py),
@@ -521,8 +559,11 @@ export class ChartEngine {
     const prevRenderer = this.rendererMode;
     this.rendererMode = nextConfig.renderer ?? 'auto';
 
+    let annotationsDomainChanged = false;
     if (nextConfig.annotations !== prev.annotations && nextConfig.annotations !== undefined) {
+      const hadDomainAnn = this.hasDomainAnnotations(this.imperativeAnnotations);
       this.imperativeAnnotations = [...nextConfig.annotations];
+      annotationsDomainChanged = hadDomainAnn || this.hasDomainAnnotations(this.imperativeAnnotations);
       this.emit(['annotations']);
     }
 
@@ -547,12 +588,20 @@ export class ChartEngine {
       viewportChanged = true;
     }
 
+    const visibilityChanged = !shallowBoolRecordEqual(prev.visibility, nextConfig.visibility);
+    const titleLayoutChanged =
+      prev.title !== nextConfig.title ||
+      prev.subtitle !== nextConfig.subtitle ||
+      prev.showTitle !== nextConfig.showTitle ||
+      prev.titleAlign !== nextConfig.titleAlign;
+
     const seriesChanged = prev.series !== nextConfig.series;
     const axesChanged =
       prev.xAxis !== nextConfig.xAxis ||
       prev.yAxis !== nextConfig.yAxis ||
       prev.yAxisRight !== nextConfig.yAxisRight;
-    const needsCompile = seriesChanged || axesChanged || prevTheme.palette !== this.theme.palette;
+    const needsCompile =
+      seriesChanged || axesChanged || prevTheme.palette !== this.theme.palette || annotationsDomainChanged;
 
     if (themeChanged) {
       this.emit(['theme']);
@@ -563,11 +612,20 @@ export class ChartEngine {
       return;
     }
 
+    if (visibilityChanged) {
+      this.applyVisibilityUpdate(false);
+    }
+
     if (prevRenderer !== this.rendererMode || prev.webglThreshold !== nextConfig.webglThreshold) {
       this.computeGpuRouting();
       this.webglRenderer?.markGeometryDirty();
     }
-    if (prev.padding !== nextConfig.padding || prev.plugins !== nextConfig.plugins || viewportChanged) {
+    if (
+      prev.padding !== nextConfig.padding ||
+      prev.plugins !== nextConfig.plugins ||
+      titleLayoutChanged ||
+      viewportChanged
+    ) {
       this.computeLayout();
       this.rebuildScales();
       this.emit(['viewport', 'layout']);
@@ -851,15 +909,23 @@ export class ChartEngine {
     }
   }
 
-  private flushPendingCompile(): void {
+  private flushPendingCompile(deferEmit = false): void {
     if (!this.pendingCompile) return;
     const { resetScatter } = this.pendingCompile;
     this.pendingCompile = null;
-    this.recompileAndRender(resetScatter);
+    this.recompileAndRender(resetScatter, deferEmit);
   }
 
   upsertDeclarativeSeries(id: string, cfg: SeriesConfig): void {
     const existing = this.declarativeSeries.get(id);
+    // If caller explicitly changed the JSX `visible` prop (uncontrolled mode), clear stale legend override
+    if (
+      existing &&
+      this.config.visibility === undefined &&
+      existing.config.visible !== cfg.visible
+    ) {
+      delete this.visibility[id];
+    }
     const order = existing ? existing.order : ++this.declarativeSeriesCounter;
     this.declarativeSeries.set(id, { order, config: cfg });
     this.scheduleDeclarativeCompile(true);
@@ -882,20 +948,67 @@ export class ChartEngine {
     this.scheduleDeclarativeCompile(false);
   }
 
+  private hasDomainAnnotations(list: readonly AnnotationConfig[]): boolean {
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      if ((a.type === 'line' || a.type === 'band') && a.includeInDomain) return true;
+    }
+    return false;
+  }
+
+  private getRawAnnotations(): AnnotationConfig[] {
+    const merged: AnnotationConfig[] = [];
+    for (const ann of this.declarativeAnnotations.values()) merged.push(ann);
+    for (const ann of this.imperativeAnnotations) merged.push(ann);
+    return merged;
+  }
+
+  private getEffectiveVisibilityMap(): Readonly<Record<string, boolean>> {
+    return this.config.visibility ?? this.visibility;
+  }
+
+  private buildCompleteVisibilityMap(
+    overrides: Readonly<Record<string, boolean>>,
+    soloId: string | null = this.soloSeriesId
+  ): Record<string, boolean> {
+    const map: Record<string, boolean> = {};
+    for (let i = 0; i < this.dataset.series.length; i++) {
+      const s = this.dataset.series[i];
+      const base = overrides[s.id] !== undefined ? overrides[s.id] : s.config.visible ?? true;
+      map[s.id] = soloId !== null ? s.id === soloId : base;
+    }
+    return map;
+  }
+
   upsertDeclarativeAnnotation(id: string, ann: AnnotationConfig): void {
+    const prev = this.declarativeAnnotations.get(id);
+    const affectsDomain =
+      ((ann.type === 'line' || ann.type === 'band') && ann.includeInDomain) ||
+      (prev !== undefined && (prev.type === 'line' || prev.type === 'band') && prev.includeInDomain);
     this.declarativeAnnotations.set(id, ann);
     this.dirtyBase = true;
     this.dirtyData = true;
     this.emit(['annotations']);
-    this.scheduleRender();
+    if (affectsDomain) {
+      this.scheduleDeclarativeCompile(false);
+    } else {
+      this.scheduleRender();
+    }
   }
 
   removeDeclarativeAnnotation(id: string): void {
+    const prev = this.declarativeAnnotations.get(id);
     if (this.declarativeAnnotations.delete(id)) {
+      const affectsDomain =
+        prev !== undefined && (prev.type === 'line' || prev.type === 'band') && prev.includeInDomain;
       this.dirtyBase = true;
       this.dirtyData = true;
       this.emit(['annotations']);
-      this.scheduleRender();
+      if (affectsDomain) {
+        this.scheduleDeclarativeCompile(false);
+      } else {
+        this.scheduleRender();
+      }
     }
   }
 
@@ -958,8 +1071,9 @@ export class ChartEngine {
       xAxis: this.getEffectiveAxis('x'),
       yAxis: this.getEffectiveAxis('y'),
       yAxisRight: this.getEffectiveAxis('yRight'),
-      visibility: this.visibility,
-      soloSeriesId: this.soloSeriesId,
+      annotations: this.getRawAnnotations(),
+      visibility: this.getEffectiveVisibilityMap(),
+      soloSeriesId: this.config.visibility !== undefined ? null : this.soloSeriesId,
       seriesOverrides: this.seriesOverrides,
     });
   }
@@ -1015,9 +1129,10 @@ export class ChartEngine {
   private isWebGLEligibleSeries(s: CompiledSeries): boolean {
     if (s.type === 'line') {
       const cfg = s.config as LineSeriesConfig;
-      // Dashed lines, smooth Bezier curves, step lines, point markers, stylers, and data labels stay on Canvas 2D
+      // Dashed lines, smooth Bezier curves, signal smoothing, step lines, point markers, stylers, and data labels stay on Canvas 2D
       if (cfg.lineDash && cfg.lineDash.length > 0) return false;
       if (cfg.curve && cfg.curve !== 'linear') return false;
+      if (cfg.smooth && (cfg.smooth === true || cfg.smooth.enabled !== false)) return false;
       if (cfg.showPoints) return false;
       if (cfg.itemStyler || cfg.dataLabels) return false;
       return true;
@@ -1078,6 +1193,38 @@ export class ChartEngine {
       for (let i = 0; i < series.length; i++) includeBounds(series[i]);
     }
 
+    const anns = this.getRawAnnotations();
+    for (let i = 0; i < anns.length; i++) {
+      const ann = anns[i];
+      if ((ann.type !== 'line' && ann.type !== 'band') || !ann.includeInDomain) continue;
+      const expandVal = (raw: number | string | Date) => {
+        const scale =
+          ann.axis === 'x'
+            ? this.xScale
+            : ann.yAxisId === 'right' && this.yRightScale
+            ? this.yRightScale
+            : this.yScale;
+        const v = resolveScaleValue(raw, scale, this.dataset.categories);
+        if (!Number.isFinite(v)) return;
+        if (ann.axis === 'x') {
+          if (v < dMinX) dMinX = v;
+          if (v > dMaxX) dMaxX = v;
+        } else if (ann.yAxisId === 'right') {
+          if (v < dMinYR) dMinYR = v;
+          if (v > dMaxYR) dMaxYR = v;
+        } else {
+          if (v < dMinY) dMinY = v;
+          if (v > dMaxY) dMaxY = v;
+        }
+      };
+      if (ann.type === 'line') {
+        expandVal(ann.value);
+      } else {
+        expandVal(ann.from);
+        expandVal(ann.to);
+      }
+    }
+
     const xAxis = this.getEffectiveAxis('x');
     const yAxis = this.getEffectiveAxis('y');
     const yAxisRight = this.getEffectiveAxis('yRight');
@@ -1128,7 +1275,7 @@ export class ChartEngine {
     this.dataset.dataDomain = { x: nextX, y: nextY, yRight: nextYR };
   }
 
-  private recompileAndRender(resetScatterIndex = true): void {
+  private recompileAndRender(resetScatterIndex = true, deferEmit = false): void {
     this.dataset = this.runCompile();
     if (resetScatterIndex) {
       const hasScatter = this.dataset.series.some((s) => s.type === 'scatter');
@@ -1141,7 +1288,17 @@ export class ChartEngine {
     this.dirtyBase = true;
     this.dirtyData = true;
     this.dirtyOverlay = true;
-    this.emit(['data', 'legend', 'viewport']);
+    if (deferEmit) {
+      this.cachedViewportSnap = null;
+      this.cachedLegendSnap = null;
+      queueMicrotask(() => {
+        if (!this.disposed) {
+          this.emit(['data', 'legend', 'viewport']);
+        }
+      });
+    } else {
+      this.emit(['data', 'legend', 'viewport']);
+    }
     this.scheduleRender();
   }
 
@@ -1149,7 +1306,18 @@ export class ChartEngine {
   // Layout & Scales
   // ============================================================================
 
-  private computePlotRectForSize(targetW: number, targetH: number): PlotRect {
+  private shouldDrawCanvasTitle(): boolean {
+    return this.config.showTitle !== false && Boolean(this.config.title || this.config.subtitle);
+  }
+
+  private getCanvasTitleHeight(): number {
+    if (!this.shouldDrawCanvasTitle()) return 0;
+    if (this.config.title && this.config.subtitle) return 44;
+    if (this.config.title) return 28;
+    return 22;
+  }
+
+  private computePlotRectForSize(targetW: number, targetH: number, includeTitleHeader = true): PlotRect {
     const xAxis = this.getEffectiveAxis('x');
     const yAxis = this.getEffectiveAxis('y');
     const yAxisRight = this.getEffectiveAxis('yRight');
@@ -1182,7 +1350,8 @@ export class ChartEngine {
     const padRight =
       p?.right ??
       (this.dataset.hasRightAxis ? (yAxisRight?.label ? 68 : 54) : hasEndLabels ? 78 : 20);
-    const padTop = p?.top ?? DEFAULT_PADDING.top;
+    const titleH = includeTitleHeader ? this.getCanvasTitleHeight() : 0;
+    const padTop = (p?.top ?? DEFAULT_PADDING.top) + titleH;
     const padBottom = p?.bottom ?? (xAxis?.visible === false ? 14 : xAxis?.label ? 52 : 36);
 
     return {
@@ -1456,6 +1625,9 @@ export class ChartEngine {
           series: this.dataset.series,
           isHorizontal: this.dataset.isHorizontal,
           plugins,
+          title: this.shouldDrawCanvasTitle() ? this.config.title : undefined,
+          subtitle: this.shouldDrawCanvasTitle() ? this.config.subtitle : undefined,
+          titleAlign: this.config.titleAlign,
         });
       }
       this.dirtyBase = false;
@@ -2308,6 +2480,43 @@ export class ChartEngine {
       }
     };
 
+    const onContextMenu = (e: MouseEvent) => {
+      if (this.contextMenuListeners.size === 0) return;
+      if (isInteractiveOverlayTarget(e.target)) return;
+      const pt = getLocalPoint(e.clientX, e.clientY);
+      e.preventDefault();
+      const inPlot = isInsidePlot(pt);
+      const hit = inPlot
+        ? performHitTest(pt.x, pt.y, {
+            series: this.dataset.series,
+            xScale: this.xScale,
+            yScale: this.yScale,
+            yRightScale: this.yRightScale,
+            plot: this.plot,
+            isHorizontal: this.dataset.isHorizontal,
+            categories: this.dataset.categories,
+            mode: this.config.tooltipMode ?? 'nearest',
+            maxItems: this.config.tooltipMaxItems ?? 12,
+            scatterGrid: this.scatterGrid,
+          })
+        : { nearest: null, items: [], totalMatched: 0, elapsedMs: 0 };
+
+      const evt: PlotContextMenuEvent = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        pointer: pt,
+        inPlot,
+        dataCoords: this.pixelToData(pt.x, pt.y),
+        nearest: hit.nearest,
+        items: hit.items,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+      };
+      for (const fn of this.contextMenuListeners) fn(evt);
+    };
+
     el.addEventListener('wheel', onWheel, { passive: false });
     el.addEventListener('pointerdown', onPointerDown);
     el.addEventListener('pointermove', onLocalPointerMove);
@@ -2316,6 +2525,7 @@ export class ChartEngine {
     window.addEventListener('pointercancel', onPointerCancel);
     el.addEventListener('pointerleave', onPointerLeave);
     el.addEventListener('dblclick', onDoubleClick);
+    el.addEventListener('contextmenu', onContextMenu);
     el.addEventListener('touchstart', onTouchStart, { passive: true });
     el.addEventListener('touchmove', onTouchMove, { passive: false });
     el.addEventListener('touchend', onTouchEnd);
@@ -2330,6 +2540,7 @@ export class ChartEngine {
       window.removeEventListener('pointercancel', onPointerCancel);
       el.removeEventListener('pointerleave', onPointerLeave);
       el.removeEventListener('dblclick', onDoubleClick);
+      el.removeEventListener('contextmenu', onContextMenu);
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
@@ -2492,24 +2703,26 @@ export class ChartEngine {
    * updates `CompiledSeries.visible` in place and lets WebGL2 refresh ONLY its
    * 40 KB style texture (< 0.05 ms) without touching vertex buffers or recompiling!
    */
-  private applyVisibilityUpdate(): void {
+  private applyVisibilityUpdate(recordHistory = true): void {
     this.flushPendingCompile();
     const needsStructuralRecompile = this.dataset.series.some((s) => {
       if (s.type === 'bar') return true;
       const cfg = s.config as { stackGroup?: string };
       return Boolean(cfg.stackGroup);
     });
+    const effVis = this.getEffectiveVisibilityMap();
+    const effSolo = this.config.visibility !== undefined ? null : this.soloSeriesId;
 
     if (needsStructuralRecompile) {
       this.recompileAndRender(false);
     } else {
       for (let i = 0; i < this.dataset.series.length; i++) {
         const s = this.dataset.series[i];
-        const baseVisible =
-          this.visibility[s.id] !== undefined ? this.visibility[s.id] : s.config.visible ?? true;
-        s.visible = this.soloSeriesId !== null ? s.id === this.soloSeriesId : baseVisible;
+        const baseVisible = effVis[s.id] !== undefined ? effVis[s.id] : s.config.visible ?? true;
+        s.visible = effSolo !== null ? s.id === effSolo : baseVisible;
       }
       this.recomputeDataDomainFromSeries();
+      this.computeLayout();
       this.rebuildScales();
       this.dirtyBase = true;
       this.dirtyData = true;
@@ -2518,13 +2731,21 @@ export class ChartEngine {
       this.scheduleRender();
     }
 
-    this.pushHistorySnapshot();
-    this.emit(['state']);
-    this.config.onStateChange?.(this.exportState());
+    if (recordHistory) {
+      this.pushHistorySnapshot();
+      this.emit(['state']);
+      this.config.onStateChange?.(this.exportState());
+    }
   }
 
   toggleSeries(seriesId: string): void {
     this.flushPendingCompile();
+    if (this.config.visibility !== undefined) {
+      const next = this.buildCompleteVisibilityMap(this.config.visibility, null);
+      next[seriesId] = !(next[seriesId] ?? true);
+      this.config.onVisibilityChange?.(next, seriesId);
+      return;
+    }
     if (this.soloSeriesId !== null) {
       const wasSolo = this.soloSeriesId === seriesId;
       this.soloSeriesId = null;
@@ -2537,34 +2758,70 @@ export class ChartEngine {
       const current = this.dataset.series.find((s) => s.id === seriesId)?.visible ?? true;
       this.visibility[seriesId] = !current;
     }
-    this.applyVisibilityUpdate();
+    this.applyVisibilityUpdate(true);
+    this.config.onVisibilityChange?.(this.buildCompleteVisibilityMap(this.visibility), seriesId);
   }
 
   setSeriesVisible(seriesId: string, visible: boolean): void {
+    this.flushPendingCompile();
+    if (this.config.visibility !== undefined) {
+      const next = this.buildCompleteVisibilityMap(this.config.visibility, null);
+      next[seriesId] = visible;
+      this.config.onVisibilityChange?.(next, seriesId);
+      return;
+    }
     this.visibility[seriesId] = visible;
-    this.applyVisibilityUpdate();
+    this.applyVisibilityUpdate(true);
+    this.config.onVisibilityChange?.(this.buildCompleteVisibilityMap(this.visibility), seriesId);
   }
 
   soloSeries(seriesId: string | null): void {
+    this.flushPendingCompile();
+    if (this.config.visibility !== undefined) {
+      const cur = this.buildCompleteVisibilityMap(this.config.visibility, null);
+      const visibleIds = Object.keys(cur).filter((id) => cur[id]);
+      const alreadySolo = seriesId !== null && visibleIds.length === 1 && visibleIds[0] === seriesId;
+      const next: Record<string, boolean> = {};
+      for (let i = 0; i < this.dataset.series.length; i++) {
+        const id = this.dataset.series[i].id;
+        next[id] = seriesId === null || alreadySolo ? true : id === seriesId;
+      }
+      this.config.onVisibilityChange?.(next, seriesId ?? undefined);
+      return;
+    }
     this.soloSeriesId = this.soloSeriesId === seriesId ? null : seriesId;
-    this.applyVisibilityUpdate();
+    this.applyVisibilityUpdate(true);
+    this.config.onVisibilityChange?.(this.buildCompleteVisibilityMap(this.visibility), seriesId ?? undefined);
   }
 
   showAllSeries(): void {
+    this.flushPendingCompile();
+    if (this.config.visibility !== undefined) {
+      const next: Record<string, boolean> = {};
+      for (let i = 0; i < this.dataset.series.length; i++) next[this.dataset.series[i].id] = true;
+      this.config.onVisibilityChange?.(next);
+      return;
+    }
     this.soloSeriesId = null;
     this.visibility = {};
-    this.applyVisibilityUpdate();
+    this.applyVisibilityUpdate(true);
+    this.config.onVisibilityChange?.(this.buildCompleteVisibilityMap(this.visibility));
   }
 
   hideAllSeries(): void {
     this.flushPendingCompile();
-    this.soloSeriesId = null;
     const next: Record<string, boolean> = {};
     for (let i = 0; i < this.dataset.series.length; i++) {
       next[this.dataset.series[i].id] = false;
     }
+    if (this.config.visibility !== undefined) {
+      this.config.onVisibilityChange?.(next);
+      return;
+    }
+    this.soloSeriesId = null;
     this.visibility = next;
-    this.applyVisibilityUpdate();
+    this.applyVisibilityUpdate(true);
+    this.config.onVisibilityChange?.(this.buildCompleteVisibilityMap(this.visibility));
   }
 
   highlightSeries(seriesId: string | null): void {
@@ -2593,61 +2850,56 @@ export class ChartEngine {
   // Annotations CRUD
   // ============================================================================
 
-  addAnnotation(annotation: AnnotationConfig): void {
-    this.imperativeAnnotations = [...this.imperativeAnnotations, annotation];
+  private finishAnnotationMutation(affectsDomain: boolean): void {
     this.dirtyBase = true;
     this.dirtyData = true;
+    this.emit(['annotations']);
+    if (affectsDomain) {
+      this.recompileAndRender(false);
+    }
     this.pushHistorySnapshot();
-    this.emit(['annotations', 'state']);
+    this.emit(['state']);
     this.config.onAnnotationsChange?.(this.getAnnotationsSnapshot());
     this.config.onStateChange?.(this.exportState());
-    this.scheduleRender();
+    if (!affectsDomain) {
+      this.scheduleRender();
+    }
+  }
+
+  addAnnotation(annotation: AnnotationConfig): void {
+    const affectsDomain = (annotation.type === 'line' || annotation.type === 'band') && Boolean(annotation.includeInDomain);
+    this.imperativeAnnotations = [...this.imperativeAnnotations, annotation];
+    this.finishAnnotationMutation(affectsDomain);
   }
 
   updateAnnotation(id: string, patch: Partial<AnnotationConfig>): void {
+    const had = this.hasDomainAnnotations(this.imperativeAnnotations);
     this.imperativeAnnotations = this.imperativeAnnotations.map((a) =>
       a.id === id ? ({ ...a, ...patch } as AnnotationConfig) : a
     );
-    this.dirtyBase = true;
-    this.dirtyData = true;
-    this.pushHistorySnapshot();
-    this.emit(['annotations', 'state']);
-    this.config.onAnnotationsChange?.(this.getAnnotationsSnapshot());
-    this.config.onStateChange?.(this.exportState());
-    this.scheduleRender();
+    const has = this.hasDomainAnnotations(this.imperativeAnnotations);
+    this.finishAnnotationMutation(had || has);
   }
 
   removeAnnotation(id: string): void {
+    const prev = this.imperativeAnnotations.find((a) => a.id === id);
+    const affectsDomain =
+      prev !== undefined && (prev.type === 'line' || prev.type === 'band') && Boolean(prev.includeInDomain);
     this.imperativeAnnotations = this.imperativeAnnotations.filter((a) => a.id !== id);
-    this.dirtyBase = true;
-    this.dirtyData = true;
-    this.pushHistorySnapshot();
-    this.emit(['annotations', 'state']);
-    this.config.onAnnotationsChange?.(this.getAnnotationsSnapshot());
-    this.config.onStateChange?.(this.exportState());
-    this.scheduleRender();
+    this.finishAnnotationMutation(affectsDomain);
   }
 
   setAnnotations(annotations: readonly AnnotationConfig[]): void {
+    const had = this.hasDomainAnnotations(this.imperativeAnnotations);
     this.imperativeAnnotations = [...annotations];
-    this.dirtyBase = true;
-    this.dirtyData = true;
-    this.pushHistorySnapshot();
-    this.emit(['annotations', 'state']);
-    this.config.onAnnotationsChange?.(this.getAnnotationsSnapshot());
-    this.config.onStateChange?.(this.exportState());
-    this.scheduleRender();
+    const has = this.hasDomainAnnotations(this.imperativeAnnotations);
+    this.finishAnnotationMutation(had || has);
   }
 
   clearAnnotations(): void {
+    const had = this.hasDomainAnnotations(this.imperativeAnnotations);
     this.imperativeAnnotations = [];
-    this.dirtyBase = true;
-    this.dirtyData = true;
-    this.pushHistorySnapshot();
-    this.emit(['annotations', 'state']);
-    this.config.onAnnotationsChange?.(this.getAnnotationsSnapshot());
-    this.config.onStateChange?.(this.exportState());
-    this.scheduleRender();
+    this.finishAnnotationMutation(had);
   }
 
   // ============================================================================
@@ -2914,8 +3166,8 @@ export class ChartEngine {
       categories: this.dataset.categories,
       isHorizontal: this.dataset.isHorizontal,
       dimOpacity: this.config.dimOpacity ?? 0.16,
-      buildExportLayout: (targetW: number, targetH: number): ExportLayout => {
-        const plot = this.computePlotRectForSize(targetW, targetH);
+      buildExportLayout: (targetW: number, targetH: number, includeTitleHeader = false): ExportLayout => {
+        const plot = this.computePlotRectForSize(targetW, targetH, includeTitleHeader);
         const scales = this.buildScalesForPlot(plot, activeDom);
         return {
           width: targetW,
@@ -2956,6 +3208,7 @@ export class ChartEngine {
   async exportImage(options?: ExportImageOptions): Promise<ImageExportResult> {
     return exportChartImage(this.getExportSource(), {
       title: this.config.title,
+      subtitle: this.config.subtitle,
       ...options,
     });
   }
@@ -2970,6 +3223,7 @@ export class ChartEngine {
   exportSVG(options?: ExportSVGOptions): string {
     return exportChartSVG(this.getExportSource(), {
       title: this.config.title,
+      subtitle: this.config.subtitle,
       ...options,
     });
   }

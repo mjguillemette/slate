@@ -1,4 +1,4 @@
-import type { BoxPlotRawGroup, SeriesConfig } from 'slate';
+import type { BoxPlotRawGroup, SeriesConfig } from '@mjguillemette/slate';
 
 // Deterministic Mulberry32 PRNG so every demo & benchmark is reproducible
 export function createRng(seed: number): () => number {

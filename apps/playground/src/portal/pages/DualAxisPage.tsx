@@ -11,7 +11,7 @@ import {
   Tooltip,
   XAxis,
   YAxis,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { ApiTable, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
 

@@ -1,4 +1,5 @@
-import { formatNumericValue, type Scale, type SymLogScale } from './math/scales.js';
+import { reverseCurveType, traceCurvePath } from './math/curves.js';
+import { formatNumericValue, generateIntervalTicks, type Scale, type SymLogScale } from './math/scales.js';
 import { decimateM4, sliceVisibleRange } from './math/stats.js';
 import {
   crispLineWidth,
@@ -70,7 +71,7 @@ export interface ExportLayersSource {
   isHorizontal: boolean;
   dimOpacity: number;
   /** Build exact plot rect & scales for an arbitrary target export width & height */
-  buildExportLayout(targetW: number, targetH: number): ExportLayout;
+  buildExportLayout(targetW: number, targetH: number, includeTitleHeader?: boolean): ExportLayout;
   /**
    * Render WebGL2 layer synchronously at exact target physical pixel dimensions (targetW * dpr, targetH * dpr),
    * avoiding any bitmap upscaling blur, then restore live canvas state afterward.
@@ -119,7 +120,7 @@ export async function exportChartImage(
 
   const chartW = Math.max(120, Math.round(options?.width ?? source.width));
   const chartH = Math.max(100, Math.round(options?.height ?? source.height));
-  const layout = source.buildExportLayout(chartW, chartH);
+  const layout = source.buildExportLayout(chartW, chartH, false);
 
   const titleHeight = options?.title ? (options?.subtitle ? 52 : 34) : options?.subtitle ? 26 : 0;
   const visibleLegendSeries = options?.includeLegend
@@ -339,67 +340,38 @@ function svgMarkerPath(cx: number, cy: number, r: number, shape: string): string
 function buildSvgCurvePath(
   pts: ReadonlyArray<readonly [number, number]>,
   curve: CurveType,
-  moveToFirst = true
+  moveToFirst = true,
+  tension = 0.5
 ): string {
   const n = pts.length;
   if (n === 0) return '';
+  const xs = new Float64Array(n);
+  const ys = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    xs[i] = pts[i][0];
+    ys[i] = pts[i][1];
+  }
   const f = (v: number) => v.toFixed(1);
-  let d = `${moveToFirst ? 'M' : 'L'}${f(pts[0][0])},${f(pts[0][1])}`;
-  if (n === 1) return d;
-
-  if (curve === 'linear' || n === 2) {
-    for (let i = 1; i < n; i++) d += `L${f(pts[i][0])},${f(pts[i][1])}`;
-    return d;
-  }
-  if (curve === 'step-after') {
-    for (let i = 1; i < n; i++) {
-      d += `L${f(pts[i][0])},${f(pts[i - 1][1])}L${f(pts[i][0])},${f(pts[i][1])}`;
-    }
-    return d;
-  }
-  if (curve === 'step-before') {
-    for (let i = 1; i < n; i++) {
-      d += `L${f(pts[i - 1][0])},${f(pts[i][1])}L${f(pts[i][0])},${f(pts[i][1])}`;
-    }
-    return d;
-  }
-  if (curve === 'step-mid') {
-    for (let i = 1; i < n; i++) {
-      const mx = (pts[i - 1][0] + pts[i][0]) * 0.5;
-      d += `L${f(mx)},${f(pts[i - 1][1])}L${f(mx)},${f(pts[i][1])}L${f(pts[i][0])},${f(pts[i][1])}`;
-    }
-    return d;
-  }
-
-  // Monotone cubic Hermite (Fritsch-Carlson)
-  const dx = new Float64Array(n - 1);
-  const slopes = new Float64Array(n - 1);
-  for (let i = 0; i < n - 1; i++) {
-    dx[i] = pts[i + 1][0] - pts[i][0];
-    slopes[i] = Math.abs(dx[i]) > 1e-9 ? (pts[i + 1][1] - pts[i][1]) / dx[i] : 0;
-  }
-  const tangents = new Float64Array(n);
-  tangents[0] = slopes[0];
-  tangents[n - 1] = slopes[n - 2];
-  for (let i = 1; i < n - 1; i++) {
-    const s0 = slopes[i - 1];
-    const s1 = slopes[i];
-    if (s0 * s1 <= 0) {
-      tangents[i] = 0;
-    } else {
-      const w0 = dx[i - 1] + 2 * dx[i];
-      const w1 = 2 * dx[i - 1] + dx[i];
-      tangents[i] = (w0 + w1) / (w0 / s0 + w1 / s1);
-    }
-  }
-  for (let i = 0; i < n - 1; i++) {
-    const h = dx[i] / 3;
-    const cx1 = pts[i][0] + h;
-    const cy1 = pts[i][1] + tangents[i] * h;
-    const cx2 = pts[i + 1][0] - h;
-    const cy2 = pts[i + 1][1] - tangents[i + 1] * h;
-    d += `C${f(cx1)},${f(cy1)} ${f(cx2)},${f(cy2)} ${f(pts[i + 1][0])},${f(pts[i + 1][1])}`;
-  }
+  let d = '';
+  traceCurvePath(
+    {
+      moveTo: (x, y) => {
+        d += `M${f(x)},${f(y)}`;
+      },
+      lineTo: (x, y) => {
+        d += `L${f(x)},${f(y)}`;
+      },
+      bezierCurveTo: (c1x, c1y, c2x, c2y, x, y) => {
+        d += `C${f(c1x)},${f(c1y)} ${f(c2x)},${f(c2y)} ${f(x)},${f(y)}`;
+      },
+    },
+    xs,
+    ys,
+    n,
+    curve,
+    moveToFirst,
+    tension
+  );
   return d;
 }
 
@@ -435,6 +407,9 @@ function buildSvgTicks(scale: Scale, axis: AxisConfig | undefined, defaultCount:
       major: true,
     }));
   }
+  if (axis?.tickStep !== undefined && axis.tickStep > 0 && scale.type !== 'band') {
+    return generateIntervalTicks(scale, axis.tickStep, axis.maxTicks ?? 150);
+  }
   return scale.ticks(axis?.tickCount ?? defaultCount);
 }
 
@@ -449,7 +424,7 @@ export function exportChartSVG(
 ): string {
   const chartW = Math.max(120, Math.round(options?.width ?? source.width));
   const chartH = Math.max(100, Math.round(options?.height ?? source.height));
-  const layout = source.buildExportLayout(chartW, chartH);
+  const layout = source.buildExportLayout(chartW, chartH, false);
   const { plot, xScale, yScale, yRightScale } = layout;
   const { theme, series, xAxis, yAxis, yAxisRight, grid, annotations, isHorizontal, categories } = source;
 
@@ -513,7 +488,7 @@ export function exportChartSVG(
       parts.push(
         `<rect x="${x0.toFixed(1)}" y="${plot.y}" width="${Math.abs(b - a).toFixed(1)}" height="${plot.height}" fill="${escapeXml(fill)}" fill-opacity="${op}"${borderAttr} shape-rendering="crispEdges" />`
       );
-      if (ann.label) {
+      if (ann.label && ann.showLabel !== false) {
         parts.push(
           `<text x="${Math.max(plot.x + 6, x0 + 6).toFixed(1)}" y="${(plot.y + 15).toFixed(1)}" fill="${escapeXml(theme.text)}" stroke="${escapeXml(theme.plotBackground)}" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke" font-size="${theme.fontSize}" font-weight="600">${escapeXml(ann.label)}</text>`
         );
@@ -527,7 +502,7 @@ export function exportChartSVG(
       parts.push(
         `<rect x="${plot.x}" y="${y0.toFixed(1)}" width="${plot.width}" height="${Math.abs(b - a).toFixed(1)}" fill="${escapeXml(fill)}" fill-opacity="${op}"${borderAttr} shape-rendering="crispEdges" />`
       );
-      if (ann.label) {
+      if (ann.label && ann.showLabel !== false) {
         parts.push(
           `<text x="${(plot.x + plot.width - 6).toFixed(1)}" y="${Math.max(plot.y + 14, y0 + 14).toFixed(1)}" fill="${escapeXml(theme.text)}" stroke="${escapeXml(theme.plotBackground)}" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke" font-size="${theme.fontSize}" font-weight="600" text-anchor="end">${escapeXml(ann.label)}</text>`
         );
@@ -696,11 +671,13 @@ export function exportChartSVG(
     if (s.type === 'area') {
       const cfg = s.config as AreaSeriesConfig;
       const curve = cfg.curve ?? 'linear';
-      const reverseCurve: CurveType =
-        curve === 'step-after' ? 'step-before' : curve === 'step-before' ? 'step-after' : curve;
+      const tension = cfg.curveTension ?? 0.5;
+      const reverseCurve: CurveType = reverseCurveType(curve);
       const connectNulls = cfg.connectNulls ?? false;
       const fillOp = (cfg.fillOpacity ?? 0.25) * s.opacity;
-      const lw = s.lineWidthOverride ?? cfg.lineWidth ?? 2;
+      const isRangeBand = s.isRangeArea === true;
+      const lw = s.lineWidthOverride ?? cfg.lineWidth ?? (isRangeBand ? 0 : 2);
+      const strokeEdge = cfg.strokeEdge ?? (isRangeBand ? (lw > 0 ? 'both' : 'none') : 'top');
       const dashAttr = cfg.lineDash && cfg.lineDash.length > 0 ? ` stroke-dasharray="${cfg.lineDash.join(' ')}"` : '';
       const basePy =
         typeof cfg.baseline === 'number'
@@ -714,13 +691,17 @@ export function exportChartSVG(
       let segBot: Array<[number, number]> = [];
       const flushArea = () => {
         if (segTop.length >= 2) {
-          const topD = buildSvgCurvePath(segTop, curve, true);
+          const topD = buildSvgCurvePath(segTop, curve, true, tension);
           const botD = s.y0s
-            ? buildSvgCurvePath(segBot.slice().reverse(), reverseCurve, false)
+            ? buildSvgCurvePath(segBot.slice().reverse(), reverseCurve, false, tension)
             : `L${segTop[segTop.length - 1][0].toFixed(1)},${basePy.toFixed(1)}L${segTop[0][0].toFixed(1)},${basePy.toFixed(1)}`;
           parts.push(`<path d="${topD}${botD}Z" fill="${escapeXml(s.color)}" fill-opacity="${fillOp.toFixed(3)}" />`);
-          if (lw > 0) {
+          if (lw > 0 && strokeEdge !== 'none') {
             parts.push(`<path d="${topD}" fill="none" stroke="${escapeXml(s.color)}" stroke-width="${lw}" stroke-opacity="${s.opacity}"${dashAttr} stroke-linejoin="round" />`);
+            if (strokeEdge === 'both' && s.y0s) {
+              const lowerD = buildSvgCurvePath(segBot, curve, true, tension);
+              parts.push(`<path d="${lowerD}" fill="none" stroke="${escapeXml(s.color)}" stroke-width="${lw}" stroke-opacity="${s.opacity}"${dashAttr} stroke-linejoin="round" />`);
+            }
           }
         }
         segTop = [];
@@ -753,15 +734,42 @@ export function exportChartSVG(
     } else if (s.type === 'line') {
       const cfg = s.config as LineSeriesConfig;
       const curve = cfg.curve ?? 'linear';
+      const tension = cfg.curveTension ?? 0.5;
       const connectNulls = cfg.connectNulls ?? false;
       const lw = s.lineWidthOverride ?? cfg.lineWidth ?? 2;
       const dashAttr = cfg.lineDash && cfg.lineDash.length > 0 ? ` stroke-dasharray="${cfg.lineDash.join(' ')}"` : '';
       const indices = selectSvgSeriesIndices(s, xScale, plot.width);
 
+      if (s.rawYs && typeof cfg.smooth === 'object' && cfg.smooth.showRaw) {
+        let rawD = '';
+        let rSeg: Array<[number, number]> = [];
+        const flushRaw = () => {
+          if (rSeg.length >= 2) rawD += buildSvgCurvePath(rSeg, 'linear', true);
+          rSeg = [];
+        };
+        for (let k = 0; k < indices.length; k++) {
+          const i = indices[k];
+          const x = s.xs[i];
+          const ry = s.rawYs[i];
+          if (!Number.isFinite(x) || !Number.isFinite(ry)) {
+            if (!connectNulls) flushRaw();
+            continue;
+          }
+          rSeg.push([xScale.forward(x), ys.forward(ry)]);
+        }
+        flushRaw();
+        if (rawD) {
+          const rawOp = (cfg.smooth.rawOpacity ?? 0.24) * s.opacity;
+          parts.push(
+            `<path d="${rawD}" fill="none" stroke="${escapeXml(s.color)}" stroke-width="${Math.max(1, lw * 0.72).toFixed(2)}" stroke-opacity="${rawOp.toFixed(3)}" stroke-linejoin="round" stroke-linecap="round" />`
+          );
+        }
+      }
+
       let fullD = '';
       let seg: Array<[number, number]> = [];
       const flushLine = () => {
-        if (seg.length >= 2) fullD += buildSvgCurvePath(seg, curve, true);
+        if (seg.length >= 2) fullD += buildSvgCurvePath(seg, curve, true, tension);
         seg = [];
       };
       for (let k = 0; k < indices.length; k++) {
@@ -1026,7 +1034,7 @@ export function exportChartSVG(
         const x = Math.round(xScale.forward(val));
         if (!Number.isFinite(x)) continue;
         parts.push(`<line x1="${x}" y1="${plot.y}" x2="${x}" y2="${plot.y + plot.height}" stroke="${escapeXml(color)}" stroke-width="${lw}" stroke-opacity="${op}"${dashAttr} shape-rendering="crispEdges" />`);
-        if (ann.label) {
+        if (ann.label && ann.showLabel !== false) {
           const bw = Math.round(ann.label.length * 6.3 + 14);
           const bh = 18;
           const by =
@@ -1048,7 +1056,7 @@ export function exportChartSVG(
         const y = Math.round(ys.forward(val));
         if (!Number.isFinite(y)) continue;
         parts.push(`<line x1="${plot.x}" y1="${y}" x2="${plot.x + plot.width}" y2="${y}" stroke="${escapeXml(color)}" stroke-width="${lw}" stroke-opacity="${op}"${dashAttr} shape-rendering="crispEdges" />`);
-        if (ann.label) {
+        if (ann.label && ann.showLabel !== false) {
           const bw = Math.round(ann.label.length * 6.3 + 14);
           const bh = 18;
           const bx =
@@ -1074,7 +1082,7 @@ export function exportChartSVG(
       const r = ann.radius ?? 4;
       parts.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${(r + 3.5).toFixed(1)}" fill="none" stroke="${escapeXml(color)}" stroke-opacity="0.55" stroke-width="1" />`);
       parts.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${r}" fill="${escapeXml(color)}" stroke="${escapeXml(bg)}" stroke-width="1.5" />`);
-      if (ann.label) {
+      if (ann.label && ann.showLabel !== false) {
         parts.push(`<text x="${px.toFixed(1)}" y="${(py - r - 8).toFixed(1)}" fill="${escapeXml(theme.text)}" font-size="10.5" font-weight="600" text-anchor="middle">${escapeXml(ann.label)}</text>`);
         if (ann.sublabel) {
           parts.push(`<text x="${px.toFixed(1)}" y="${(py - r - 20).toFixed(1)}" fill="${escapeXml(theme.textMuted)}" font-size="9.5" font-family="${escapeXml(theme.monoFontFamily)}" text-anchor="middle">${escapeXml(ann.sublabel)}</text>`);

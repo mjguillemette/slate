@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
   type LegendItemRenderContext,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { ApiTable, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
 
@@ -22,6 +22,7 @@ const LEGEND_API_ROWS: readonly ApiRow[] = [
   { name: 'virtualizeThreshold', type: 'number', defaultValue: '40', description: 'Automatically switches to windowed virtual scrolling above this series count (handles 25,000+ series at 60 FPS).' },
   { name: 'maxHeight / itemHeight', type: 'number', defaultValue: '260 / 26', description: 'Viewport height and row height for vertical and virtualized legends.' },
   { name: 'showCounts / showActions', type: 'boolean', defaultValue: 'false / true', description: 'Show per-series point counts and the "Show All" quick-restore button.' },
+  { name: 'Chart.visibility / onVisibilityChange', type: 'Record<string, boolean> / (vis, id?) => void', defaultValue: 'uncontrolled', description: 'First-class two-way controlled series visibility syncing external UI checkboxes/eye toggles seamlessly with <Legend>.' },
   { name: 'renderItem', type: '(ctx: LegendItemRenderContext) => React.ReactNode', defaultValue: 'undefined', description: 'Fully custom React renderer receiving item, toggle(), solo(), highlight(), and hoverValue.' },
 ];
 
@@ -36,6 +37,12 @@ export function LegendPage({
   const [swatchShape, setSwatchShape] = useState<'auto' | 'line' | 'square' | 'circle'>('auto');
   const [columns, setColumns] = useState<number>(2);
   const [searchable, setSearchable] = useState(false);
+  const [controlledVis, setControlledVis] = useState<Record<string, boolean>>({
+    'node-0': true,
+    'node-1': true,
+    'node-2': true,
+    'node-3': false,
+  });
 
   const seriesData = useMemo(() => {
     const names = ['US-East Primary', 'EU-West Replica', 'AP-South Edge', 'SA-East Archive'];
@@ -210,6 +217,63 @@ export function LegendPage({
               width={260}
             />
           </div>
+        </ChartProvider>
+      </DocExample>
+
+      <DocExample
+        id="leg-controlled"
+        kicker="Two-Way Controlled Visibility"
+        title="Syncing External Visibility Controls with <Legend>"
+        description="Pass visibility and onVisibilityChange directly to ChartProvider (or Chart) so external toggles and Legend clicks share a single source of truth — zero ref bridging required."
+        code={`const [visibility, setVisibility] = useState<Record<string, boolean>>(${JSON.stringify(controlledVis)});
+
+<ChartProvider
+  theme="${theme}"
+  visibility={visibility}
+  onVisibilityChange={(next) => setVisibility(next)}
+>
+  <ChartCanvas height={220}>
+    {nodes.map((n) => <LineSeries key={n.id} id={n.id} name={n.name} data={n.data} />)}
+    <Tooltip />
+  </ChartCanvas>
+  <Legend showHoverValues />
+</ChartProvider>`}
+        controls={
+          <div className="seg-group">
+            {seriesData.map((n) => {
+              const on = controlledVis[n.id] !== false;
+              return (
+                <button
+                  key={n.id}
+                  type="button"
+                  className={`seg-btn ${on ? 'active' : ''}`}
+                  onClick={() => setControlledVis((prev) => ({ ...prev, [n.id]: !on }))}
+                >
+                  {on ? '● ' : '○ '}
+                  {n.name.split(' ')[0]}
+                </button>
+              );
+            })}
+          </div>
+        }
+      >
+        <ChartProvider
+          theme={theme}
+          tooltipMode="x"
+          visibility={controlledVis}
+          onVisibilityChange={(next) => setControlledVis(next)}
+        >
+          <div className="plot-surface">
+            <ChartCanvas height={220}>
+              <XAxis label="Hour" />
+              <YAxis label="Latency (ms)" />
+              {seriesData.map((n) => (
+                <LineSeries key={n.id} id={n.id} name={n.name} data={n.data} valueFormatter={(v) => `${v}ms`} curve="monotone" />
+              ))}
+              <Tooltip />
+            </ChartCanvas>
+          </div>
+          <Legend showHoverValues />
         </ChartProvider>
       </DocExample>
 

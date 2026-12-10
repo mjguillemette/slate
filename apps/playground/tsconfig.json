@@ -3,9 +3,9 @@
   "compilerOptions": {
     "noEmit": true,
     "paths": {
-      "slate": ["../../packages/slate/src/index.ts"],
-      "slate/core": ["../../packages/slate/src/core/index.ts"],
-      "slate/react": ["../../packages/slate/src/react/index.ts"]
+      "@mjguillemette/slate": ["../../packages/slate/src/index.ts"],
+      "@mjguillemette/slate/core": ["../../packages/slate/src/core/index.ts"],
+      "@mjguillemette/slate/react": ["../../packages/slate/src/react/index.ts"]
     }
   },
   "include": ["src"]

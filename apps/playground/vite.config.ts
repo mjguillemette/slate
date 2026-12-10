@@ -6,9 +6,9 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      'slate/core': path.resolve(__dirname, '../../packages/slate/src/core/index.ts'),
-      'slate/react': path.resolve(__dirname, '../../packages/slate/src/react/index.ts'),
-      slate: path.resolve(__dirname, '../../packages/slate/src/index.ts'),
+      '@mjguillemette/slate/core': path.resolve(__dirname, '../../packages/slate/src/core/index.ts'),
+      '@mjguillemette/slate/react': path.resolve(__dirname, '../../packages/slate/src/react/index.ts'),
+      '@mjguillemette/slate': path.resolve(__dirname, '../../packages/slate/src/index.ts'),
     },
   },
   server: {

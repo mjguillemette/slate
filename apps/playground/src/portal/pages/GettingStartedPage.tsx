@@ -3,12 +3,13 @@ import {
   Chart,
   ChartCanvas,
   ChartProvider,
+  ContextMenu,
   Legend,
   LineSeries,
   Tooltip,
   XAxis,
   YAxis,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { Callout, CodeBlock, DocExample, DocPage } from '../components';
 import type { PageId } from '../navigation';
 
@@ -48,14 +49,18 @@ export function GettingStartedPage({
         </p>
         <CodeBlock
           title="Terminal"
-          code={`pnpm add slate
-# or: npm install slate`}
+          code={`# Install directly from the prebuilt GitHub dist branch (zero build step)
+pnpm add github:mjguillemette/slate#dist
+# or: npm install github:mjguillemette/slate#dist
+
+# Or install a tagged release tarball from GitHub Releases
+npm install https://github.com/mjguillemette/slate/releases/download/v0.2.0/mjguillemette-slate-0.2.0.tgz`}
         />
         <CodeBlock
           title="Entrypoints"
-          code={`import { Chart, LineSeries, Tooltip, useViewport } from 'slate';        // Full React + Core bundle
-import { ChartEngine, createScale, createTheme } from 'slate/core';     // Headless pure TypeScript engine
-import { ChartProvider, ChartCanvas, Legend } from 'slate/react';       // React primitives & hooks`}
+          code={`import { Chart, LineSeries, Tooltip, useViewport } from '@mjguillemette/slate';        // Full React + Core bundle
+import { ChartEngine, createScale, createTheme } from '@mjguillemette/slate/core';     // Headless pure TypeScript engine
+import { ChartProvider, ChartCanvas, Legend } from '@mjguillemette/slate/react';       // React primitives & hooks`}
         />
       </section>
 
@@ -64,25 +69,33 @@ import { ChartProvider, ChartCanvas, Legend } from 'slate/react';       // React
         kicker="Pattern 01 · Declarative JSX"
         title="All-in-One <Chart> Composition"
         description="Ideal for 1–50 series. Drop series, axes, annotations, and tooltips directly as JSX children."
-        code={`import { Chart, XAxis, YAxis, LineSeries, Tooltip } from 'slate';
+        code={`import { Chart, XAxis, YAxis, LineSeries, Tooltip, ContextMenu } from '@mjguillemette/slate';
 
 export function QuickLine({ data }) {
   return (
-    <Chart height={250} tooltipMode="nearest">
+    <Chart title="Active Accounts" subtitle="16-day rolling signal" height={260} tooltipMode="nearest">
       <XAxis label="Day" />
       <YAxis label="Active Accounts" />
-      <LineSeries id="accounts" name="Active Accounts" data={data} curve="monotone" showPoints />
+      <LineSeries id="accounts" name="Active Accounts" data={data} curve="natural" showPoints />
       <Tooltip />
+      <ContextMenu />
     </Chart>
   );
 }`}
       >
         <div className="plot-surface">
-          <Chart theme={theme} height={250} tooltipMode="nearest">
+          <Chart
+            theme={theme}
+            title="Active Accounts"
+            subtitle="16-day rolling signal (live canvas header — right-click for ContextMenu)"
+            height={265}
+            tooltipMode="nearest"
+          >
             <XAxis label="Day" />
             <YAxis label="Active Accounts" />
-            <LineSeries id="accounts" name="Active Accounts" data={sample} curve="monotone" showPoints />
+            <LineSeries id="accounts" name="Active Accounts" data={sample} curve="natural" showPoints />
             <Tooltip />
+            <ContextMenu />
           </Chart>
         </div>
       </DocExample>
@@ -92,7 +105,7 @@ export function QuickLine({ data }) {
         kicker="Pattern 02 · High-Throughput Direct Series Prop"
         title="Zero React Fiber Overhead with Columnar Float64Arrays"
         description="For 100 to 25,000+ series or 1,000,000+ vertices, pass series directly as a prop with columnar Float64Array buffers so React never reconciles thousands of child fibers."
-        code={`import { Chart, Tooltip } from 'slate';
+        code={`import { Chart, Tooltip } from '@mjguillemette/slate';
 
 const series = [
   {

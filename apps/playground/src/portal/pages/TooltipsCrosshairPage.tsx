@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ChartCanvas,
   ChartProvider,
+  ContextMenu,
   Legend,
   LineSeries,
   Tooltip,
@@ -12,7 +13,7 @@ import {
   useLegend,
   type TooltipMode,
   type TooltipRenderContext,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { ApiTable, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
 
@@ -26,6 +27,7 @@ const TIP_API_ROWS: readonly ApiRow[] = [
   { name: 'Tooltip.valueFormatter', type: '(value: number, item: HoverItem) => string', defaultValue: 'axis / series formatter', description: 'Override Y formatting for every item in the default tooltip.' },
   { name: 'Tooltip.xFormatter', type: '(value: number, item: HoverItem) => string', defaultValue: 'xAxis formatter', description: 'Override header X label formatting in the default tooltip.' },
   { name: 'Tooltip.render', type: '(ctx: TooltipRenderContext) => React.ReactNode', defaultValue: 'DefaultTooltipContent', description: 'Full custom React renderer receiving nearest, items, pin/unpin, formatX, formatY, and formatYRight.' },
+  { name: '<ContextMenu>', type: 'ContextMenuProps (items, getItems, showDefaults, allowAnnotations, allowExport, allowSeriesActions)', defaultValue: 'all defaults true', description: 'Declarative right-click context menu with point copy, series solo/hide, cursor reference lines, zoom/mode switches, PNG/SVG/CSV export, and custom actions.' },
 ];
 
 function InteractiveActionTooltip({ ctx }: { ctx: TooltipRenderContext }) {
@@ -128,6 +130,7 @@ export function TooltipsCrosshairPage({
   const [axisLabels, setAxisLabels] = useState(true);
   const [showTotal, setShowTotal] = useState(true);
   const [placement, setPlacement] = useState<'auto' | 'top' | 'bottom' | 'left' | 'right'>('auto');
+  const [lastMenuAction, setLastMenuAction] = useState<string>('Right-click anywhere on the plot below to open ContextMenu');
 
   const data = useMemo(
     () => ({
@@ -234,7 +237,26 @@ const { solo, soloSeriesId } = useLegend();`}
               <LineSeries id="sig-a" name="Primary Signal" data={data.a} curve="monotone" lineWidth={2.2} />
               <LineSeries id="sig-b" name="Control Trend" data={data.b} curve="monotone" lineWidth={1.8} />
               <Tooltip interactive pinnable render={(ctx) => <InteractiveActionTooltip ctx={ctx} />} />
+              <ContextMenu
+                exportFilename="slate-context-demo"
+                items={[
+                  {
+                    id: 'log-inspection',
+                    label: 'Inspect Point in Status Bar',
+                    hint: 'CUSTOM',
+                    onSelect: (ctx) =>
+                      setLastMenuAction(
+                        ctx.event.nearest
+                          ? `Inspected ${ctx.event.nearest.seriesName} @ (${ctx.formattedX}, ${ctx.formattedY})`
+                          : `Inspected plot cursor @ (${ctx.formattedX}, ${ctx.formattedY})`
+                      ),
+                  },
+                ]}
+              />
             </ChartCanvas>
+          </div>
+          <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)', paddingTop: 6 }}>
+            CONTEXT MENU STATUS: {lastMenuAction}
           </div>
           <Legend />
         </ChartProvider>

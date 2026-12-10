@@ -1,41 +1,52 @@
-# `slate`
+# @mjguillemette/slate
 
-Zero-dependency React charting library with hybrid Canvas 2D + WebGL2 rendering, editorial graphic-design defaults, and fine-grained React hooks.
+Zero-dependency TypeScript & React charting library with hybrid Canvas 2D + WebGL2 rendering, publication-grade typography, automatic label collision resolution, statistical smoothing & spline interpolation, pre-binned histograms, and right-click context menus.
 
-## Subpath Entrypoints
+## Install
 
-| Import Path | Contents | Runtime Dependencies |
-| --- | --- | --- |
-| `slate` | Full library (Core engine + React components & hooks) | `react`, `react-dom` (peer) |
-| `slate/react` | React components (`<Chart>`, `<LineSeries>`, `<Tooltip>`, `<Legend>`, …) and hooks | `react`, `react-dom` (peer) |
-| `slate/core` | Pure TypeScript `ChartEngine`, scales, stats, spatial grid, WebGL2 & Canvas renderers, export & sync (usable outside React / in tests) | **None (0 deps)** |
+Install directly from the prebuilt `dist` branch on GitHub (no cloning or manual building required):
 
-## Minimal Example
+```bash
+npm install github:mjguillemette/slate#dist
+# or
+pnpm add github:mjguillemette/slate#dist
+```
+
+Or install a tagged release tarball from [GitHub Releases](https://github.com/mjguillemette/slate/releases):
+
+```bash
+npm install https://github.com/mjguillemette/slate/releases/download/v0.2.0/mjguillemette-slate-0.2.0.tgz
+```
+
+## Quick Start
 
 ```tsx
-import { ChartProvider, ChartCanvas, LineSeries, Tooltip, Legend, ChartToolbar } from 'slate';
+import {
+  Chart,
+  XAxis,
+  YAxis,
+  LineSeries,
+  Tooltip,
+  ContextMenu,
+} from '@mjguillemette/slate';
 
-export function SignalPlot() {
+export function Example({ data }: { data: Array<{ x: number; y: number }> }) {
   return (
-    <ChartProvider theme="light" tooltipMode="nearest">
-      <ChartToolbar />
-      <ChartCanvas height={320}>
-        <LineSeries
-          id="signal"
-          name="Primary Signal"
-          data={[
-            { x: 0, y: 12 },
-            { x: 1, y: 19 },
-            { x: 2, y: 15 },
-            { x: 3, y: 27 },
-          ]}
-        />
-        <Tooltip />
-      </ChartCanvas>
-      <Legend />
-    </ChartProvider>
+    <Chart title="Signal Throughput" subtitle="Live interactive canvas" height={340}>
+      <XAxis label="Time (s)" tickStep={5} />
+      <YAxis label="Value" />
+      <LineSeries
+        id="signal"
+        name="Measured"
+        data={data}
+        curve="natural"
+        smooth={{ method: 'savitzky-golay', window: 7, showRaw: true }}
+      />
+      <Tooltip />
+      <ContextMenu />
+    </Chart>
   );
 }
 ```
 
-See the repository documentation under `docs/` (starting with `docs/getting-started.md`).
+Interactive documentation portal: https://slate-black.vercel.app

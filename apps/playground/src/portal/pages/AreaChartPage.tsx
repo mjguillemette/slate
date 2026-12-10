@@ -5,12 +5,13 @@ import {
   ChartProvider,
   ChartToolbar,
   Legend,
+  LineSeries,
   Tooltip,
   XAxis,
   YAxis,
   type CurveType,
   type StackNormalize,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { ApiTable, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
 
@@ -19,10 +20,11 @@ const AREA_API_ROWS: readonly ApiRow[] = [
   { name: 'stackGroup', type: 'string', defaultValue: 'undefined', description: 'Group ID for cumulative vertical stacking across sibling AreaSeries.' },
   { name: 'stackNormalize', type: "'none' | 'percent'", defaultValue: "'none'", description: 'Normalize each stack slice to 0–100% proportional composition.' },
   { name: 'fillOpacity', type: 'number', defaultValue: '0.25', description: 'Base fill alpha for flat fills or default vertical gradients.' },
-  { name: 'gradient', type: 'boolean | { fromOpacity?, toOpacity?, fromColor?, toColor? }', defaultValue: 'true', description: 'Vertical linear fill gradient; pass false for crisp flat editorial fills or an object for custom stops.' },
+  { name: 'gradient', type: 'boolean | { fromOpacity?, toOpacity?, fromColor?, toColor? }', defaultValue: 'true (false for y0 range bands)', description: 'Vertical linear fill gradient; range-area envelopes using y0 automatically default to a crisp flat fill.' },
+  { name: 'strokeEdge', type: "'top' | 'both' | 'none'", defaultValue: "'top' ('none' for y0 range bands)", description: 'Controls which contour edge is stroked when lineWidth > 0: top only, both upper & lower boundaries, or fill-only band.' },
   { name: 'baseline', type: "'zero' | 'min' | number", defaultValue: "'zero'", description: 'Baseline reference when unstacked (zero line, plot bottom, or explicit numeric threshold).' },
-  { name: 'curve', type: 'CurveType', defaultValue: "'linear'", description: 'Curve interpolation applied consistently to both upper and lower stack seams.' },
-  { name: 'lineWidth', type: 'number', defaultValue: '2', description: 'Top contour stroke width (set 0 for borderless area bands).' },
+  { name: 'curve', type: 'CurveType', defaultValue: "'linear'", description: 'Curve interpolation applied consistently to both upper and lower stack/range seams.' },
+  { name: 'lineWidth', type: 'number', defaultValue: '2 (0 for y0 range bands)', description: 'Contour stroke width (automatically defaults to 0 on y0 min–max envelope bands).' },
   { name: 'showPoints', type: 'boolean', defaultValue: 'false', description: 'Render point markers along the upper contour.' },
   { name: 'pointShape', type: 'ScatterShape', defaultValue: "'circle'", description: 'Marker shape when showPoints is enabled.' },
   { name: 'pointFillColor / pointStrokeColor', type: 'string', defaultValue: 'undefined', description: 'Custom marker fill and stroke colors for hollow rings.' },
@@ -41,6 +43,19 @@ export function AreaChartPage({
   const [curve, setCurve] = useState<CurveType>('monotone');
   const [useGradient, setUseGradient] = useState(false);
   const [baseline, setBaseline] = useState<'zero' | 'min' | number>(25);
+  const [bandEdge, setBandEdge] = useState<'none' | 'both' | 'top'>('none');
+
+  const rangeEnvelope = useMemo(() => {
+    const band: Array<{ x: number; y: number; y0: number }> = [];
+    const mean: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i <= 30; i++) {
+      const m = 52 + Math.sin(i * 0.25) * 14 + i * 0.45;
+      const spread = 8 + Math.cos(i * 0.18) * 3.5;
+      band.push({ x: i, y0: Number((m - spread).toFixed(1)), y: Number((m + spread).toFixed(1)) });
+      mean.push({ x: i, y: Number(m.toFixed(1)) });
+    }
+    return { band, mean };
+  }, []);
 
   const areaData = useMemo(() => {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -113,8 +128,8 @@ export function AreaChartPage({
           </>
         }
       >
-        <ChartProvider theme={theme} tooltipMode="x" title="Stacked Area Chart">
-          <ChartToolbar exportFilename="slate-stacked-area" showModeToggle={false} />
+        <ChartProvider theme={theme} tooltipMode="x">
+          <ChartToolbar exportFilename="slate-stacked-area" exportOptions={{ title: 'Stacked Area Chart' }} showModeToggle={false} />
           <div className="plot-surface">
             <ChartCanvas height={300}>
               <XAxis type="band" categories={areaData.months} />
@@ -194,6 +209,62 @@ export function AreaChartPage({
               <Tooltip />
             </ChartCanvas>
           </div>
+        </ChartProvider>
+      </DocExample>
+
+      <DocExample
+        id="area-range-band"
+        kicker="Range-Area Envelopes (y0..y)"
+        title="Zero-Boilerplate Min–Max Range Band + Mean Overlay"
+        description="Whenever an AreaSeries includes lower-bound y0 values, Slate automatically switches to range-envelope defaults (flat uniform fill, borderless edges) — or set strokeEdge='both' to outline both upper and lower boundaries."
+        code={`<ChartProvider theme="${theme}" tooltipMode="x">
+  <ChartCanvas height={250}>
+    <XAxis label="Sweep Step" />
+    <YAxis label="Measured Value" />
+    <AreaSeries
+      id="envelope"
+      name="Min–Max Envelope"
+      data={band} // { x, y0, y }
+      curve="natural"
+      fillOpacity={0.22}${bandEdge !== 'none' ? `\n      lineWidth={1.2}\n      strokeEdge="${bandEdge}"` : ''}
+    />
+    <LineSeries id="mean" name="Mean Trace" data={mean} curve="natural" lineWidth={2.2} />
+    <Tooltip />
+  </ChartCanvas>
+  <Legend showHoverValues />
+</ChartProvider>`}
+        controls={
+          <div className="control-group">
+            <span className="control-label">strokeEdge</span>
+            <div className="seg-group">
+              {(['none', 'both', 'top'] as const).map((e) => (
+                <button key={e} type="button" className={`seg-btn ${bandEdge === e ? 'active' : ''}`} onClick={() => setBandEdge(e)}>
+                  {e}
+                </button>
+              ))}
+            </div>
+          </div>
+        }
+      >
+        <ChartProvider theme={theme} tooltipMode="x">
+          <div className="plot-surface">
+            <ChartCanvas height={250}>
+              <XAxis label="Sweep Step" />
+              <YAxis label="Measured Value" />
+              <AreaSeries
+                id="envelope"
+                name="Min–Max Envelope"
+                data={rangeEnvelope.band}
+                curve="natural"
+                fillOpacity={0.22}
+                lineWidth={bandEdge === 'none' ? 0 : 1.2}
+                strokeEdge={bandEdge}
+              />
+              <LineSeries id="mean" name="Mean Trace" data={rangeEnvelope.mean} curve="natural" lineWidth={2.2} />
+              <Tooltip />
+            </ChartCanvas>
+          </div>
+          <Legend showHoverValues />
         </ChartProvider>
       </DocExample>
 

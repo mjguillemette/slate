@@ -12,11 +12,14 @@ import {
   compileDataset,
   computeBoxPlotStats,
   computeEMA,
+  computeGaussianSmooth,
   computeHistogramBinsFromEdges,
   computeHistogramEdges,
   computeLinearRegression,
+  computeLoess,
   computeMovingAverage,
   computeRollingStats,
+  computeSavitzkyGolay,
   createMovingAveragePlugin,
   createSyncGroup,
   createTheme,
@@ -25,6 +28,7 @@ import {
   DARK_THEME,
   decimateLTTB,
   decimateM4,
+  generateIntervalTicks,
   getSeriesColor,
   parseColor,
   performHitTest,
@@ -33,6 +37,7 @@ import {
   snapPixel,
   snapStroke,
   THEMES,
+  traceCurvePath,
 } from '../index.js';
 
 describe('Color Engine', () => {
@@ -992,6 +997,282 @@ describe('Regression Suite — Review Fixes', () => {
     expect(svg).toContain(`fill="${THEMES.light.text}"`);
     expect(svg).toContain('width="2.5"');
     expect(svg).toContain('paint-order="stroke"');
+    engine.dispose();
+  });
+
+  it('supports pre-binned HistogramSeries input with variable widths, normalizations, stacking, and hit-testing', () => {
+    const preBins = [
+      { x0: 0, x1: 10, count: 20 },
+      { x0: 10, x1: 30, count: 60 },
+      { x0: 30, x1: 50, count: 20 },
+    ];
+    const engine = new ChartEngine({
+      series: [
+        {
+          id: 'pre',
+          name: 'Server Bins',
+          type: 'histogram',
+          bins: preBins,
+          normalization: 'probability',
+        },
+      ],
+    });
+    const compiled = engine.getCompiledDataset();
+    const s = compiled.series[0];
+    expect(s.bins?.length).toBe(3);
+    expect(s.minX).toBe(0);
+    expect(s.maxX).toBe(50);
+    expect(s.bins![1].probability).toBeCloseTo(0.6, 6);
+    expect(s.bins![1].density).toBeCloseTo(60 / (100 * 20), 6);
+    expect(s.bins![1].y1).toBeCloseTo(0.6, 6);
+
+    // Built-in histogram hit-test locates exact bin under pointer
+    const scales = engine.getScales();
+    const px = scales.x.forward(20);
+    const py = scales.y.forward(0.3);
+    const hit = performHitTest(px, py, {
+      series: compiled.series,
+      xScale: scales.x,
+      yScale: scales.y,
+      yRightScale: null,
+      plot: engine.getPlotRect(),
+      isHorizontal: false,
+      categories: [],
+      mode: 'nearest',
+      maxItems: 10,
+      scatterGrid: null,
+    });
+    expect(hit.nearest?.bin?.x0).toBe(10);
+    expect(hit.nearest?.bin?.x1).toBe(30);
+    expect(hit.nearest?.bin?.count).toBe(60);
+    engine.dispose();
+  });
+
+  it('expands axis domains for ReferenceLine/ReferenceBand with includeInDomain and honors showLabel: false', () => {
+    const engine = new ChartEngine({
+      annotations: [
+        {
+          id: 'spec-hi',
+          type: 'line',
+          axis: 'y',
+          value: 150,
+          label: 'Upper Spec 150',
+          includeInDomain: true,
+          showLabel: false,
+        },
+        {
+          id: 'band-x',
+          type: 'band',
+          axis: 'x',
+          from: 0,
+          to: 25,
+          includeInDomain: true,
+        },
+      ],
+      series: [
+        {
+          id: 's',
+          type: 'line',
+          data: [
+            { x: 2, y: 10 },
+            { x: 10, y: 40 },
+          ],
+        },
+      ],
+    });
+    const dom = engine.getViewportSnapshot().dataDomain;
+    expect(dom.y[1]).toBeGreaterThanOrEqual(150);
+    expect(dom.x[0]).toBeLessThanOrEqual(0);
+    expect(dom.x[1]).toBeGreaterThanOrEqual(25);
+
+    const svg = engine.exportSVG();
+    expect(svg).not.toContain('Upper Spec 150'); // showLabel: false hides badge text
+
+    // Removing the domain-expanding annotation contracts the auto-domain back
+    engine.removeAnnotation('spec-hi');
+    expect(engine.getViewportSnapshot().dataDomain.y[1]).toBeLessThan(60);
+    engine.dispose();
+  });
+
+  it('generates exact interval ticks with tickStep and safely caps tiny steps', () => {
+    const scale = new LinearScale([0, 1], [0, 500]);
+    const ticks = generateIntervalTicks(scale, 0.2);
+    expect(ticks.map((t) => t.value)).toEqual([0, 0.2, 0.4, 0.6, 0.8, 1]);
+
+    // Tiny step over huge span must never hang or explode memory
+    const huge = new LinearScale([0, 1_000_000], [0, 500]);
+    const capped = generateIntervalTicks(huge, 0.01, 50);
+    expect(capped.length).toBeLessThanOrEqual(55);
+    expect(capped.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('supports controlled visibility + onVisibilityChange two-way sync', () => {
+    const events: Array<{ vis: Record<string, boolean>; changed?: string }> = [];
+    const engine = new ChartEngine({
+      visibility: { a: true, b: false },
+      onVisibilityChange: (vis, changed) => events.push({ vis, changed }),
+      series: [
+        { id: 'a', type: 'line', data: [{ x: 0, y: 1 }, { x: 1, y: 2 }] },
+        { id: 'b', type: 'line', data: [{ x: 0, y: 3 }, { x: 1, y: 4 }] },
+      ],
+    });
+    expect(engine.getCompiledDataset().series[0].visible).toBe(true);
+    expect(engine.getCompiledDataset().series[1].visible).toBe(false);
+
+    // Toggling emits proposed visibility without mutating controlled source directly
+    engine.toggleSeries('b');
+    expect(events.length).toBe(1);
+    expect(events[0].changed).toBe('b');
+    expect(events[0].vis).toEqual({ a: true, b: true });
+    expect(engine.getCompiledDataset().series[1].visible).toBe(false);
+
+    // Parent updates controlled visibility prop -> engine syncs immediately
+    engine.updateConfig({
+      ...engine.getConfig(),
+      visibility: events[0].vis,
+    });
+    expect(engine.getCompiledDataset().series[1].visible).toBe(true);
+    engine.dispose();
+  });
+
+  it('reserves live canvas title/subtitle header space unless showTitle is false', () => {
+    const plain = new ChartEngine({
+      series: [{ id: 's', type: 'line', data: [{ x: 0, y: 1 }, { x: 1, y: 2 }] }],
+    });
+    const titled = new ChartEngine({
+      title: 'Live Header',
+      subtitle: 'Subtitle text',
+      series: [{ id: 's', type: 'line', data: [{ x: 0, y: 1 }, { x: 1, y: 2 }] }],
+    });
+    const hiddenTitle = new ChartEngine({
+      title: 'Export Only',
+      showTitle: false,
+      series: [{ id: 's', type: 'line', data: [{ x: 0, y: 1 }, { x: 1, y: 2 }] }],
+    });
+    expect(titled.getPlotRect().y).toBeGreaterThan(plain.getPlotRect().y + 30);
+    expect(hiddenTitle.getPlotRect().y).toBe(plain.getPlotRect().y);
+    plain.dispose();
+    titled.dispose();
+    hiddenTitle.dispose();
+  });
+
+  it('applies range-area band defaults (y0) and supports strokeEdge: both in SVG export', () => {
+    const engine = new ChartEngine({
+      series: [
+        {
+          id: 'band',
+          type: 'area',
+          data: [
+            { x: 0, y0: 10, y: 20 },
+            { x: 1, y0: 14, y: 26 },
+            { x: 2, y0: 12, y: 24 },
+          ],
+        },
+      ],
+    });
+    expect(engine.getCompiledDataset().series[0].isRangeArea).toBe(true);
+    // Default range-area omits stroke (lineWidth defaults to 0)
+    const svgBorderless = engine.exportSVG();
+    const fillPaths = (svgBorderless.match(/<path /g) ?? []).length;
+    expect(fillPaths).toBe(1);
+
+    // Explicit lineWidth + strokeEdge: 'both' strokes both upper and lower boundaries (1 fill + 2 strokes = 3 paths)
+    engine.updateConfig({
+      series: [
+        {
+          id: 'band',
+          type: 'area',
+          lineWidth: 1.5,
+          strokeEdge: 'both',
+          data: [
+            { x: 0, y0: 10, y: 20 },
+            { x: 1, y0: 14, y: 26 },
+            { x: 2, y0: 12, y: 24 },
+          ],
+        },
+      ],
+    });
+    const svgStroked = engine.exportSVG();
+    expect((svgStroked.match(/<path /g) ?? []).length).toBe(3);
+    engine.dispose();
+  });
+
+  it('computes Savitzky-Golay, Gaussian, and LOESS smoothing filters and traces all spline CurveTypes cleanly', () => {
+    // Exact quadratic y = 2x^2 - 3x + 5 must be reproduced identically by Savitzky-Golay order 2!
+    const xs = Float64Array.from({ length: 15 }, (_, i) => i);
+    const quadYs = Float64Array.from(xs, (x) => 2 * x * x - 3 * x + 5);
+    const sg = computeSavitzkyGolay(xs, quadYs, 7, 2);
+    for (let i = 0; i < xs.length; i++) {
+      expect(sg.y[i]).toBeCloseTo(quadYs[i], 6);
+    }
+
+    // Noisy constant signal smoothed by Gaussian and LOESS has strictly lower variance than raw noise
+    const noisy = Float64Array.from(xs, (_, i) => 50 + (i % 2 === 0 ? 10 : -10));
+    const g = computeGaussianSmooth(xs, noisy, 1.8);
+    const l = computeLoess(xs, noisy, 0.4);
+    expect(Math.abs(g.y[7] - 50)).toBeLessThan(3);
+    expect(Math.abs(l.y[7] - 50)).toBeLessThan(3);
+
+    // NaN gaps are preserved by Savitzky-Golay and LOESS
+    const gapped = new Float64Array(quadYs);
+    gapped[7] = NaN;
+    expect(Number.isNaN(computeSavitzkyGolay(xs, gapped, 5, 2).y[7])).toBe(true);
+    expect(Number.isNaN(computeLoess(xs, gapped, 0.5).y[7])).toBe(true);
+
+    // Every spline curve produces finite Bezier/line commands starting at P0 and ending at Pn-1
+    const curves = ['linear', 'monotone', 'natural', 'catmull-rom', 'cardinal', 'basis', 'step-before', 'step-after', 'step-mid'] as const;
+    const px = new Float64Array([0, 40, 90, 160, 210, 300]);
+    const py = new Float64Array([100, 40, 80, 20, 90, 50]);
+    for (const curve of curves) {
+      let endX = NaN;
+      let endY = NaN;
+      let ops = 0;
+      traceCurvePath(
+        {
+          moveTo: (x, y) => {
+            expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
+            endX = x;
+            endY = y;
+            ops++;
+          },
+          lineTo: (x, y) => {
+            expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
+            endX = x;
+            endY = y;
+            ops++;
+          },
+          bezierCurveTo: (c1x, c1y, c2x, c2y, x, y) => {
+            expect([c1x, c1y, c2x, c2y, x, y].every(Number.isFinite)).toBe(true);
+            endX = x;
+            endY = y;
+            ops++;
+          },
+        },
+        px,
+        py,
+        px.length,
+        curve
+      );
+      expect(ops).toBeGreaterThan(2);
+      expect(endX).toBeCloseTo(300, 4);
+      expect(endY).toBeCloseTo(50, 4);
+    }
+
+    // LineSeries with smooth.showRaw preserves rawYs and emits both raw ghost and smoothed path in SVG
+    const engine = new ChartEngine({
+      series: [
+        {
+          id: 'smoothed',
+          type: 'line',
+          curve: 'natural',
+          smooth: { method: 'savitzky-golay', window: 5, showRaw: true },
+          data: { x: xs, y: noisy },
+        },
+      ],
+    });
+    expect(engine.getCompiledDataset().series[0].rawYs?.length).toBe(xs.length);
+    const svg = engine.exportSVG();
+    expect((svg.match(/<path /g) ?? []).length).toBe(2);
     engine.dispose();
   });
 });

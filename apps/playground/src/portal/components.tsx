@@ -482,7 +482,7 @@ export function DocPage({
           </ul>
           <div className="toc-divider" />
           <div className="toc-meta">
-            <div>Package: <code>slate</code></div>
+            <div>Package: <code>@mjguillemette/slate</code></div>
             <div>Zero Runtime Deps</div>
             <div>Canvas 2D + WebGL2</div>
           </div>

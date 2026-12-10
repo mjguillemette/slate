@@ -1,5 +1,5 @@
 import React, { useEffect, useImperativeHandle, useRef } from 'react';
-import type { ChartEngine, PlotClickEvent } from '../core/engine.js';
+import type { ChartEngine, PlotClickEvent, PlotContextMenuEvent } from '../core/engine.js';
 import type { ChartSyncGroup } from '../core/sync.js';
 import type { ChartConfig } from '../core/types.js';
 import { ChartProvider, useChartEngine } from './context.js';
@@ -12,6 +12,7 @@ export interface ChartCanvasProps {
   style?: React.CSSProperties;
   ariaLabel?: string;
   onPlotClick?: (event: PlotClickEvent) => void;
+  onContextMenu?: (event: PlotContextMenuEvent) => void;
   children?: React.ReactNode;
 }
 
@@ -35,6 +36,7 @@ export function ChartCanvas({
   style,
   ariaLabel,
   onPlotClick,
+  onContextMenu,
   children,
 }: ChartCanvasProps) {
   const engine = useChartEngine();
@@ -119,6 +121,11 @@ export function ChartCanvas({
     return engine.onPlotClick(onPlotClick);
   }, [engine, onPlotClick]);
 
+  useEffect(() => {
+    if (!onContextMenu) return;
+    return engine.onContextMenu(onContextMenu);
+  }, [engine, onContextMenu]);
+
   const theme = useChartTheme();
 
   return (
@@ -168,6 +175,7 @@ export interface ChartProps extends ChartConfig {
   ariaLabel?: string;
   syncGroup?: ChartSyncGroup | null;
   onPlotClick?: (event: PlotClickEvent) => void;
+  onContextMenu?: (event: PlotContextMenuEvent) => void;
   engineRef?: React.Ref<ChartEngine | null>;
   children?: React.ReactNode;
 }
@@ -191,6 +199,7 @@ export function Chart({
   ariaLabel,
   syncGroup,
   onPlotClick,
+  onContextMenu,
   engineRef,
   children,
   ...config
@@ -205,6 +214,7 @@ export function Chart({
         style={style}
         ariaLabel={ariaLabel}
         onPlotClick={onPlotClick}
+        onContextMenu={onContextMenu}
       >
         {children}
       </ChartCanvas>

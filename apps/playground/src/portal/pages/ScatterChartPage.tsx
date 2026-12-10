@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
   type ScatterShape,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { createRng, gaussian } from '../../data/generators';
 import { ApiTable, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
@@ -105,8 +105,8 @@ export function ScatterChartPage({
           </>
         }
       >
-        <ChartProvider theme={theme} tooltipMode="nearest" title="Multi-Shape Scatter">
-          <ChartToolbar exportFilename="slate-scatter" />
+        <ChartProvider theme={theme} tooltipMode="nearest">
+          <ChartToolbar exportFilename="slate-scatter" exportOptions={{ title: 'Multi-Shape Scatter' }} />
           <div className="plot-surface">
             <ChartCanvas height={310}>
               <XAxis label="Feature Dimension X" />

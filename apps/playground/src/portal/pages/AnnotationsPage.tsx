@@ -14,14 +14,14 @@ import {
   YAxis,
   useAnnotations,
   type PlotClickEvent,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { ApiTable, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
 
 const ANN_API_ROWS: readonly ApiRow[] = [
-  { name: '<ReferenceLine>', type: '{ axis, value, label?, labelPosition?, color?, lineWidth?, lineDash?, yAxisId? }', defaultValue: '—', description: 'Crisp DPR-snapped horizontal or vertical reference threshold with optional corner badge.' },
-  { name: '<ReferenceBand>', type: '{ axis, from, to, label?, color?, opacity?, borderColor?, yAxisId? }', defaultValue: '—', description: 'Shaded background envelope drawn behind gridlines and data marks.' },
-  { name: '<PointAnnotation>', type: '{ x, y, label?, sublabel?, color?, radius?, yAxisId? }', defaultValue: '—', description: 'Haloed data-space dot marker with a two-line editorial callout box.' },
+  { name: '<ReferenceLine>', type: '{ axis, value, label?, showLabel?, includeInDomain?, labelPosition?, color?, lineWidth?, lineDash?, yAxisId? }', defaultValue: '—', description: 'Crisp DPR-snapped horizontal or vertical reference threshold with optional badge (showLabel) and axis auto-domain expansion (includeInDomain).' },
+  { name: '<ReferenceBand>', type: '{ axis, from, to, label?, showLabel?, includeInDomain?, color?, opacity?, borderColor?, yAxisId? }', defaultValue: '—', description: 'Shaded background envelope drawn behind gridlines/data with optional axis domain inclusion.' },
+  { name: '<PointAnnotation>', type: '{ x, y, label?, sublabel?, showLabel?, color?, radius?, yAxisId? }', defaultValue: '—', description: 'Haloed data-space dot marker with a two-line editorial callout box.' },
   { name: '<TextAnnotation>', type: '{ x, y, text, color?, backgroundColor?, borderColor?, fontSize?, align?, offsetX?, offsetY? }', defaultValue: '—', description: 'Canvas-rendered text note included natively in PNG and SVG exports.' },
   { name: '<CustomAnnotation>', type: '{ x, y, anchor?, clipToPlot?, draggable?, onDrag?, onDragEnd?, children }', defaultValue: '—', description: 'Renders arbitrary interactive React JSX anchored to data-space coordinates with drag support.' },
   { name: 'useAnnotations()', type: '{ annotations, addAnnotation, updateAnnotation, removeAnnotation, setAnnotations, clearAnnotations }', defaultValue: '—', description: 'Fine-grained hook for imperative CRUD over chart annotations (persisted in ChartSavedState JSON).' },
@@ -31,12 +31,16 @@ function ClickAnnotateWorkbench({
   theme,
   data,
   clickMode,
+  includeSpecInDomain,
+  showSpecLabel,
   draggablePos,
   setDraggablePos,
 }: {
   theme: 'light' | 'dark';
   data: Array<{ x: number; y: number }>;
   clickMode: boolean;
+  includeSpecInDomain: boolean;
+  showSpecLabel: boolean;
   draggablePos: { x: number; y: number };
   setDraggablePos: (p: { x: number; y: number }) => void;
 }) {
@@ -72,6 +76,15 @@ function ClickAnnotateWorkbench({
           <XAxis label="Release Day" />
           <YAxis label="Throughput Index" />
           <ReferenceBand axis="y" from={66} to={84} label="Target Operating Envelope" color={isDark ? '#3fb88b' : '#1b7f5c'} opacity={0.11} />
+          <ReferenceLine
+            axis="y"
+            value={112}
+            label="Upper Spec Limit (112)"
+            labelPosition="start"
+            showLabel={showSpecLabel}
+            includeInDomain={includeSpecInDomain}
+            color={isDark ? '#e86558' : '#c83e32'}
+          />
           <ReferenceLine axis="x" value={20} label="Deploy v2.4" color={isDark ? '#5c9ce6' : '#1d5fa7'} />
           <PointAnnotation x={34} y={77.5} label="Peak Load" sublabel="Day 34 · 77.5" color={isDark ? '#e86558' : '#c83e32'} />
           <TextAnnotation x={10} y={32} text="Warm-up Phase" backgroundColor={isDark ? '#161920' : '#ffffff'} borderColor={isDark ? '#434955' : '#111214'} />
@@ -115,6 +128,8 @@ export function AnnotationsPage({
   onNavigate: (id: PageId) => void;
 }) {
   const [clickMode, setClickMode] = useState(true);
+  const [includeSpecInDomain, setIncludeSpecInDomain] = useState(true);
+  const [showSpecLabel, setShowSpecLabel] = useState(true);
   const [draggablePos, setDraggablePos] = useState({ x: 46, y: 74 });
 
   const data = useMemo(
@@ -138,6 +153,7 @@ export function AnnotationsPage({
     <XAxis label="Release Day" />
     <YAxis label="Throughput Index" />
     <ReferenceBand axis="y" from={66} to={84} label="Target Operating Envelope" color="#1b7f5c" opacity={0.11} />
+    <ReferenceLine axis="y" value={112} label="Upper Spec Limit (112)" includeInDomain={${includeSpecInDomain}} showLabel={${showSpecLabel}} color="#c83e32" />
     <ReferenceLine axis="x" value={20} label="Deploy v2.4" color="#1d5fa7" />
     <PointAnnotation x={34} y={77.5} label="Peak Load" sublabel="Day 34 · 77.5" color="#c83e32" />
     <TextAnnotation x={10} y={32} text="Warm-up Phase" borderColor="#111214" />
@@ -154,9 +170,17 @@ export function AnnotationsPage({
   </ChartCanvas>
 </ChartProvider>`}
         controls={
-          <button type="button" className={`action-btn ${clickMode ? 'active' : ''}`} onClick={() => setClickMode((v) => !v)}>
-            Click-to-Annotate: {clickMode ? 'ON' : 'OFF'}
-          </button>
+          <div className="seg-group">
+            <button type="button" className={`seg-btn ${clickMode ? 'active' : ''}`} onClick={() => setClickMode((v) => !v)}>
+              Click-to-Annotate: {clickMode ? 'ON' : 'OFF'}
+            </button>
+            <button type="button" className={`seg-btn ${includeSpecInDomain ? 'active' : ''}`} onClick={() => setIncludeSpecInDomain((v) => !v)}>
+              Spec includeInDomain
+            </button>
+            <button type="button" className={`seg-btn ${showSpecLabel ? 'active' : ''}`} onClick={() => setShowSpecLabel((v) => !v)}>
+              Spec showLabel
+            </button>
+          </div>
         }
       >
         <ChartProvider theme={theme} tooltipMode="nearest">
@@ -164,6 +188,8 @@ export function AnnotationsPage({
             theme={theme}
             data={data}
             clickMode={clickMode}
+            includeSpecInDomain={includeSpecInDomain}
+            showSpecLabel={showSpecLabel}
             draggablePos={draggablePos}
             setDraggablePos={setDraggablePos}
           />

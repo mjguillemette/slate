@@ -11,7 +11,7 @@ import {
   YAxis,
   type Orientation,
   type StackNormalize,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { ApiTable, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
 
@@ -117,8 +117,8 @@ export function BarChartPage({
           </>
         }
       >
-        <ChartProvider theme={theme} tooltipMode="nearest" title="Grouped Bar Chart">
-          <ChartToolbar exportFilename="slate-grouped-bars" showModeToggle={false} />
+        <ChartProvider theme={theme} tooltipMode="nearest">
+          <ChartToolbar exportFilename="slate-grouped-bars" exportOptions={{ title: 'Grouped Bar Chart' }} showModeToggle={false} />
           <div className="plot-surface">
             <ChartCanvas height={310}>
               {orientation === 'vertical' ? (
@@ -182,7 +182,7 @@ export function BarChartPage({
           </>
         }
       >
-        <ChartProvider theme={theme} tooltipMode="x" title="Stacked Bar Chart">
+        <ChartProvider theme={theme} tooltipMode="x">
           <div className="plot-surface">
             <ChartCanvas height={300}>
               <XAxis label="Region" />
@@ -213,7 +213,7 @@ export function BarChartPage({
   <Tooltip showTotal />
 </Chart>`}
       >
-        <ChartProvider theme={theme} tooltipMode="x" title="Diverging Cashflow Stack">
+        <ChartProvider theme={theme} tooltipMode="x">
           <div className="plot-surface">
             <ChartCanvas height={280}>
               <XAxis label="Quarter" />
@@ -256,7 +256,7 @@ export function BarChartPage({
           </div>
         }
       >
-        <ChartProvider theme={theme} tooltipMode="nearest" title="KPI Variance Bars">
+        <ChartProvider theme={theme} tooltipMode="nearest">
           <div className="plot-surface">
             <ChartCanvas height={260}>
               <XAxis label="Month" />

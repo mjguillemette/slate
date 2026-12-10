@@ -11,13 +11,14 @@ import {
   type HistogramBinMethod,
   type HistogramNormalization,
   type StackNormalize,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { generateHistogramDistributions } from '../../data/generators';
 import { ApiTable, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
 
 const HIST_API_ROWS: readonly ApiRow[] = [
-  { name: 'values', type: 'NumericArray', required: true, description: 'Raw numeric sample array (Float64Array, Float32Array, Int32Array, or number[]).' },
+  { name: 'values', type: 'NumericArray', defaultValue: 'undefined', description: 'Raw numeric sample array (Float64Array, Float32Array, Int32Array, or number[]). Optional when pre-aggregated `bins` are provided.' },
+  { name: 'bins', type: 'readonly { x0, x1, count, density?, probability?, meta? }[]', defaultValue: 'undefined', description: 'Pre-aggregated server-side histogram bins rendered at exact [x0, x1] bounds with full built-in tooltips, normalizations, and stacking.' },
   { name: 'binMethod', type: "'auto' | 'sturges' | 'scott' | 'fd' | 'count' | 'width' | 'edges'", defaultValue: "'auto'", description: 'Bin-edge algorithm. Auto uses Freedman-Diaconis with Sturges fallback.' },
   { name: 'binCount', type: 'number', defaultValue: 'undefined', description: 'Explicit number of equal-width bins when binMethod === "count".' },
   { name: 'binWidth', type: 'number', defaultValue: 'undefined', description: 'Explicit bin width in data units when binMethod === "width".' },
@@ -45,8 +46,23 @@ export function HistogramPage({
   const [highlightTail, setHighlightTail] = useState(true);
   const [showLabels, setShowLabels] = useState(false);
   const [stackNorm, setStackNorm] = useState<StackNormalize>('none');
+  const [preNorm, setPreNorm] = useState<HistogramNormalization>('count');
 
   const dists = useMemo(() => generateHistogramDistributions(99), []);
+
+  const serverBins = useMemo(
+    () => [
+      { x0: 0, x1: 10, count: 14 },
+      { x0: 10, x1: 20, count: 42 },
+      { x0: 20, x1: 30, count: 96 },
+      { x0: 30, x1: 40, count: 168 },
+      { x0: 40, x1: 50, count: 142 },
+      { x0: 50, x1: 65, count: 78 },
+      { x0: 65, x1: 85, count: 31 },
+      { x0: 85, x1: 110, count: 9 },
+    ],
+    []
+  );
 
   return (
     <DocPage pageId="charts/histogram" onNavigate={onNavigate}>
@@ -102,8 +118,8 @@ export function HistogramPage({
           </>
         }
       >
-        <ChartProvider theme={theme} tooltipMode="nearest" title="Distribution Histogram">
-          <ChartToolbar exportFilename="slate-histogram" showModeToggle={false} />
+        <ChartProvider theme={theme} tooltipMode="nearest">
+          <ChartToolbar exportFilename="slate-histogram" exportOptions={{ title: 'Distribution Histogram' }} showModeToggle={false} />
           <div className="plot-surface">
             <ChartCanvas height={300}>
               <XAxis label="Response Latency (ms)" />
@@ -159,7 +175,7 @@ export function HistogramPage({
           </div>
         }
       >
-        <ChartProvider theme={theme} tooltipMode="x" title="Stacked Histogram">
+        <ChartProvider theme={theme} tooltipMode="x">
           <div className="plot-surface">
             <ChartCanvas height={300}>
               <XAxis label="Score Distribution" />
@@ -171,6 +187,52 @@ export function HistogramPage({
             </ChartCanvas>
           </div>
           <Legend />
+        </ChartProvider>
+      </DocExample>
+
+      <DocExample
+        id="hist-prebinned"
+        kicker="Server-Aggregated Bins"
+        title="Pre-Binned Histogram Input (Uniform & Variable Bin Widths)"
+        description="Feed server-computed bins ({ x0, x1, count }[]) directly via the bins prop — skipping client binning while preserving exact [x0, x1] bar geometry, variable bin widths, density/probability normalization, and Slate's built-in histogram tooltip."
+        code={`<HistogramSeries
+  id="server-hist"
+  name="Measurement Distribution (Pre-Binned)"
+  bins={[
+    { x0: 0, x1: 10, count: 14 },
+    { x0: 10, x1: 20, count: 42 },
+    { x0: 50, x1: 65, count: 78 },  // variable bin widths supported natively!
+    { x0: 65, x1: 85, count: 31 },
+    { x0: 85, x1: 110, count: 9 },
+  ]}
+  normalization="${preNorm}"
+  dataLabels
+/>`}
+        controls={
+          <div className="seg-group">
+            {(['count', 'probability', 'density'] as HistogramNormalization[]).map((n) => (
+              <button key={n} type="button" className={`seg-btn ${preNorm === n ? 'active' : ''}`} onClick={() => setPreNorm(n)}>
+                {n}
+              </button>
+            ))}
+          </div>
+        }
+      >
+        <ChartProvider theme={theme} tooltipMode="nearest">
+          <div className="plot-surface">
+            <ChartCanvas height={260}>
+              <XAxis label="Measurement Bucket (units)" />
+              <YAxis label={preNorm === 'density' ? 'Density' : preNorm === 'probability' ? 'Probability' : 'Count'} />
+              <HistogramSeries
+                id="server-hist"
+                name="Measurement Distribution (Pre-Binned)"
+                bins={serverBins}
+                normalization={preNorm}
+                dataLabels
+              />
+              <Tooltip />
+            </ChartCanvas>
+          </div>
         </ChartProvider>
       </DocExample>
 

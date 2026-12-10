@@ -18,7 +18,7 @@ import {
   crispLineWidth,
   snapStroke,
   type ChartPlugin,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { createRng, gaussian } from '../../data/generators';
 import { ApiTable, CodeBlock, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
@@ -285,7 +285,7 @@ const plugins = [
         </p>
         <CodeBlock
           title="Node.js / Vanilla TS Headless SVG & CSV"
-          code={`import { ChartEngine } from 'slate/core';
+          code={`import { ChartEngine } from '@mjguillemette/slate/core';
 
 const engine = new ChartEngine({
   theme: 'warm',

@@ -10,15 +10,15 @@ importers:
 
   apps/playground:
     dependencies:
+      '@mjguillemette/slate':
+        specifier: workspace:*
+        version: link:../../packages/slate
       react:
         specifier: ^19.1.0
         version: 19.3.1
       react-dom:
         specifier: ^19.1.0
         version: 19.3.1(react@19.3.1)
-      slate:
-        specifier: workspace:*
-        version: link:../../packages/slate
     devDependencies:
       '@types/react':
         specifier: ^19.1.0

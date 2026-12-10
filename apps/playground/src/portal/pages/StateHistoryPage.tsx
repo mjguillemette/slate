@@ -11,7 +11,7 @@ import {
   useAnnotations,
   useChartState,
   type PlotClickEvent,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { ApiTable, CodeBlock, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
 

@@ -3,6 +3,8 @@ export * from './color.js';
 export * from './theme.js';
 export * from './math/scales.js';
 export * from './math/stats.js';
+export * from './math/curves.js';
+export * from './math/smoothing.js';
 export * from './data/compile.js';
 export * from './spatial/hitTest.js';
 export * from './render/labelPlacer.js';

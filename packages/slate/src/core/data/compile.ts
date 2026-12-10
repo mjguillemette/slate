@@ -1,5 +1,6 @@
 import { getSeriesColor, parseColor } from '../color.js';
 import { niceDomain } from '../math/scales.js';
+import { applySeriesSmoothing, resolveSmoothConfig } from '../math/smoothing.js';
 import {
   applyStackedHistogramBins,
   computeBoxPlotStats,
@@ -8,6 +9,7 @@ import {
   deterministicJitter,
 } from '../math/stats.js';
 import type {
+  AnnotationConfig,
   AreaSeriesConfig,
   AxisConfig,
   BarSeriesConfig,
@@ -23,6 +25,8 @@ import type {
   DataPointObject,
   DataPointTuple,
   HistogramBin,
+  HistogramBinInput,
+  HistogramNormalization,
   HistogramSeriesConfig,
   NumericArray,
   ScaleType,
@@ -260,9 +264,53 @@ export interface CompileOptions {
   xAxis?: AxisConfig;
   yAxis?: AxisConfig;
   yAxisRight?: AxisConfig;
-  visibility?: Record<string, boolean>;
+  annotations?: readonly AnnotationConfig[];
+  visibility?: Readonly<Record<string, boolean>>;
   soloSeriesId?: string | null;
   seriesOverrides?: Record<string, SeriesStyleOverride>;
+}
+
+function compilePrecomputedHistogramBins(
+  rawBins: readonly HistogramBinInput[],
+  normalization: HistogramNormalization
+): HistogramBin[] {
+  const valid: HistogramBinInput[] = [];
+  let totalCount = 0;
+  for (let i = 0; i < rawBins.length; i++) {
+    const b = rawBins[i];
+    if (!Number.isFinite(b.x0) || !Number.isFinite(b.x1) || !Number.isFinite(b.count)) continue;
+    const x0 = Math.min(b.x0, b.x1);
+    const x1 = Math.max(b.x0, b.x1);
+    if (x1 <= x0) continue;
+    const count = Math.max(0, b.count);
+    valid.push({ ...b, x0, x1, count });
+    totalCount += count;
+  }
+  valid.sort((a, b) => a.x0 - b.x0);
+
+  return valid.map((b, index) => {
+    const width = b.x1 - b.x0;
+    const probability = b.probability ?? (totalCount > 0 ? b.count / totalCount : 0);
+    const density = b.density ?? (totalCount > 0 && width > 0 ? b.count / (totalCount * width) : 0);
+    const value =
+      normalization === 'density'
+        ? density
+        : normalization === 'probability'
+        ? probability
+        : b.count;
+    return {
+      index,
+      x0: b.x0,
+      x1: b.x1,
+      count: b.count,
+      density,
+      probability,
+      value,
+      y0: 0,
+      y1: value,
+      meta: b.meta,
+    };
+  });
 }
 
 /**
@@ -278,6 +326,7 @@ export function compileDataset(options: CompileOptions): CompiledDataset {
     xAxis,
     yAxis,
     yAxisRight,
+    annotations = [],
     visibility = {},
     soloSeriesId = null,
     seriesOverrides = {},
@@ -329,8 +378,34 @@ export function compileDataset(options: CompileOptions): CompiledDataset {
 
     if (cfg.type === 'line' || cfg.type === 'scatter' || cfg.type === 'area') {
       const extracted = extractColumnarXY(cfg.data, categoryMap, categories, treatAsTime);
-      const { xs, ys, y0s, sizes, pointColors, metas } = extracted;
+      const { xs, sizes, pointColors, metas } = extracted;
+      let ys = extracted.ys;
+      let y0s = extracted.y0s;
+      let rawYs: Float64Array | null = null;
+      const isRangeArea = cfg.type === 'area' && y0s !== null && !cfg.stackGroup;
+
+      if ((cfg.type === 'line' || cfg.type === 'area') && cfg.smooth) {
+        const smoothCfg = resolveSmoothConfig(cfg.smooth);
+        if (smoothCfg) {
+          const smoothed = applySeriesSmoothing(xs, ys, smoothCfg);
+          if (smoothed) {
+            rawYs = ys;
+            ys = smoothed;
+          }
+          if (isRangeArea && y0s) {
+            const smoothedY0 = applySeriesSmoothing(xs, y0s, smoothCfg);
+            if (smoothedY0) y0s = smoothedY0;
+          }
+        }
+      }
+
       const bounds = scanBoundsAndMonotonic(xs, ys, y0s);
+      // Include raw Y bounds when showRaw ghost trace is enabled so raw peaks are never clipped
+      if (rawYs && (cfg.type === 'line' || cfg.type === 'area') && typeof cfg.smooth === 'object' && cfg.smooth.showRaw) {
+        const rawBounds = scanBoundsAndMonotonic(xs, rawYs, null);
+        if (rawBounds.minY < bounds.minY) bounds.minY = rawBounds.minY;
+        if (rawBounds.maxY > bounds.maxY) bounds.maxY = rawBounds.maxY;
+      }
       totalPoints += xs.length;
 
       compiled[i] = {
@@ -342,6 +417,8 @@ export function compileDataset(options: CompileOptions): CompiledDataset {
         rgba,
         opacity,
         lineWidthOverride,
+        isRangeArea: isRangeArea || undefined,
+        rawYs,
         visible: isVisible,
         yAxisId,
         zIndex,
@@ -433,7 +510,9 @@ export function compileDataset(options: CompileOptions): CompiledDataset {
         }
       }
     } else if (cfg.type === 'histogram') {
-      totalPoints += cfg.values.length;
+      const hasPreBins = Array.isArray(cfg.bins) && cfg.bins.length > 0;
+      const rawVals = cfg.values ?? [];
+      totalPoints += hasPreBins ? cfg.bins!.length : rawVals.length;
       compiled[i] = {
         id: cfg.id,
         name,
@@ -469,9 +548,12 @@ export function compileDataset(options: CompileOptions): CompiledDataset {
           list.push(i);
           histogramStackGroups.set(cfg.stackGroup, list);
         }
+      } else if (hasPreBins) {
+        const bins = compilePrecomputedHistogramBins(cfg.bins!, cfg.normalization ?? 'count');
+        populateHistogramCompiled(compiled[i], bins);
       } else {
-        // Standalone histogram
-        const edges = computeHistogramEdges(cfg.values, {
+        // Standalone raw-values histogram
+        const edges = computeHistogramEdges(rawVals, {
           binMethod: cfg.binMethod,
           binCount: cfg.binCount,
           binWidth: cfg.binWidth,
@@ -479,7 +561,7 @@ export function compileDataset(options: CompileOptions): CompiledDataset {
           normalization: cfg.normalization,
           valueRange: cfg.valueRange,
         });
-        const bins = computeHistogramBinsFromEdges(cfg.values, edges, cfg.normalization ?? 'count');
+        const bins = computeHistogramBinsFromEdges(rawVals, edges, cfg.normalization ?? 'count');
         populateHistogramCompiled(compiled[i], bins);
       }
     } else {
@@ -601,45 +683,52 @@ export function compileDataset(options: CompileOptions): CompiledDataset {
     }
   }
 
-  // ---- Post-pass 1: Stacked Histograms (shared aligned bin edges across group) ----
+  // ---- Post-pass 1: Stacked Histograms (shared aligned bin edges or pre-aggregated bins) ----
   for (const [, indices] of histogramStackGroups) {
     if (indices.length === 0) continue;
     const cfgs = indices.map((idx) => compiled[idx].config as HistogramSeriesConfig);
-    const binMethod = cfgs.find((c) => c.binMethod !== undefined)?.binMethod;
-    const binCount = cfgs.find((c) => c.binCount !== undefined)?.binCount;
-    const binWidth = cfgs.find((c) => c.binWidth !== undefined)?.binWidth;
-    const binEdges = cfgs.find((c) => c.binEdges !== undefined)?.binEdges;
     const norm = cfgs.find((c) => c.normalization !== undefined)?.normalization ?? 'count';
-    const valueRange = cfgs.find((c) => c.valueRange !== undefined)?.valueRange;
     const stackNorm = cfgs.some((c) => c.stackNormalize === 'percent') ? 'percent' : 'none';
+    const allPreBinned = cfgs.every((c) => Array.isArray(c.bins) && c.bins.length > 0);
 
-    let totalLen = 0;
-    for (const idx of indices) {
-      totalLen += (compiled[idx].config as HistogramSeriesConfig).values.length;
-    }
-    const pooled = new Float64Array(totalLen);
-    let offset = 0;
-    for (const idx of indices) {
-      const vals = (compiled[idx].config as HistogramSeriesConfig).values;
-      for (let j = 0; j < vals.length; j++) {
-        pooled[offset++] = vals[j];
+    let groupBins: HistogramBin[][];
+    if (allPreBinned) {
+      groupBins = cfgs.map((c) => compilePrecomputedHistogramBins(c.bins!, norm));
+    } else {
+      const binMethod = cfgs.find((c) => c.binMethod !== undefined)?.binMethod;
+      const binCount = cfgs.find((c) => c.binCount !== undefined)?.binCount;
+      const binWidth = cfgs.find((c) => c.binWidth !== undefined)?.binWidth;
+      const binEdges = cfgs.find((c) => c.binEdges !== undefined)?.binEdges;
+      const valueRange = cfgs.find((c) => c.valueRange !== undefined)?.valueRange;
+
+      let totalLen = 0;
+      for (const idx of indices) {
+        totalLen += ((compiled[idx].config as HistogramSeriesConfig).values ?? []).length;
       }
+      const pooled = new Float64Array(totalLen);
+      let offset = 0;
+      for (const idx of indices) {
+        const vals = (compiled[idx].config as HistogramSeriesConfig).values ?? [];
+        for (let j = 0; j < vals.length; j++) {
+          pooled[offset++] = vals[j];
+        }
+      }
+      const sharedEdges = computeHistogramEdges(pooled, {
+        binMethod,
+        binCount,
+        binWidth,
+        binEdges,
+        normalization: norm,
+        valueRange,
+      });
+      groupBins = indices.map((idx) =>
+        computeHistogramBinsFromEdges(
+          (compiled[idx].config as HistogramSeriesConfig).values ?? [],
+          sharedEdges,
+          norm
+        )
+      );
     }
-    const sharedEdges = computeHistogramEdges(pooled, {
-      binMethod,
-      binCount,
-      binWidth,
-      binEdges,
-      normalization: norm,
-      valueRange,
-    });
-    const groupBins: HistogramBin[][] = indices.map((idx) =>
-      computeHistogramBinsFromEdges(
-        (compiled[idx].config as HistogramSeriesConfig).values,
-        sharedEdges,
-        norm
-      )
-    );
     applyStackedHistogramBins(groupBins, stackNorm);
     for (let k = 0; k < indices.length; k++) {
       compiled[indices[k]].isPercentStacked = stackNorm === 'percent';
@@ -839,6 +928,44 @@ export function compileDataset(options: CompileOptions): CompiledDataset {
   }
   if (!anyVisible) {
     for (let i = 0; i < compiled.length; i++) includeSeriesInBounds(compiled[i]);
+  }
+
+  // Optionally expand auto-domains to include ReferenceLine / ReferenceBand annotations with includeInDomain: true
+  if (annotations.length > 0) {
+    const resolveAnnVal = (val: XValue, scaleType: ScaleType): number => {
+      if (typeof val === 'number') return val;
+      if (val instanceof Date) return val.getTime();
+      if (scaleType === 'time') {
+        const parsed = Date.parse(val);
+        if (!Number.isNaN(parsed)) return parsed;
+      }
+      const catIdx = categoryMap.get(val);
+      return catIdx !== undefined ? catIdx : Number(val);
+    };
+    const expandAxis = (axis: 'x' | 'y', yAxisId: 'left' | 'right' | undefined, raw: XValue) => {
+      const targetScale = axis === 'x' ? xScaleType : yAxisId === 'right' ? yRightScaleType : yScaleType;
+      const v = resolveAnnVal(raw, targetScale);
+      if (!Number.isFinite(v)) return;
+      if (axis === 'x') {
+        if (v < dMinX) dMinX = v;
+        if (v > dMaxX) dMaxX = v;
+      } else if (yAxisId === 'right') {
+        if (v < dMinYR) dMinYR = v;
+        if (v > dMaxYR) dMaxYR = v;
+      } else {
+        if (v < dMinY) dMinY = v;
+        if (v > dMaxY) dMaxY = v;
+      }
+    };
+    for (let i = 0; i < annotations.length; i++) {
+      const ann = annotations[i];
+      if (ann.type === 'line' && ann.includeInDomain) {
+        expandAxis(ann.axis, ann.yAxisId, ann.value);
+      } else if (ann.type === 'band' && ann.includeInDomain) {
+        expandAxis(ann.axis, ann.yAxisId, ann.from);
+        expandAxis(ann.axis, ann.yAxisId, ann.to);
+      }
+    }
   }
 
   // Fallback defaults for empty datasets

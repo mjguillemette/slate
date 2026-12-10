@@ -35,6 +35,27 @@ function valuesEqual(a: unknown, b: unknown): boolean {
       Object.is(a.meta, b.meta)
     );
   }
+  // Compare small inline option objects (smooth, dataLabels, gradient) by shallow field equality
+  if (
+    typeof a === 'object' &&
+    a !== null &&
+    typeof b === 'object' &&
+    b !== null &&
+    !Array.isArray(a) &&
+    !Array.isArray(b) &&
+    Object.getPrototypeOf(a) === Object.prototype &&
+    Object.getPrototypeOf(b) === Object.prototype
+  ) {
+    const ka = Object.keys(a as Record<string, unknown>);
+    const kb = Object.keys(b as Record<string, unknown>);
+    if (ka.length === kb.length && ka.length <= 12) {
+      for (let i = 0; i < ka.length; i++) {
+        const k = ka[i];
+        if (!Object.is((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])) return false;
+      }
+      return true;
+    }
+  }
   return false;
 }
 

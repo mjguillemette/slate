@@ -7,3 +7,4 @@ export * from './Legend.js';
 export * from './Annotations.js';
 export * from './CustomLayer.js';
 export * from './Toolbar.js';
+export * from './ContextMenu.js';

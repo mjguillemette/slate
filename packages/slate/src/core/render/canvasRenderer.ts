@@ -1,5 +1,6 @@
 import { withAlpha } from '../color.js';
-import { formatNumericValue, type Scale, type SymLogScale } from '../math/scales.js';
+import { reverseCurveType, traceCurvePath } from '../math/curves.js';
+import { formatNumericValue, generateIntervalTicks, roundForAxisDomain, type Scale, type SymLogScale } from '../math/scales.js';
 import { decimateLTTB, decimateM4, sliceVisibleRange } from '../math/stats.js';
 import type {
   AnnotationConfig,
@@ -48,6 +49,9 @@ export interface CanvasBaseRenderParams {
   series?: readonly CompiledSeries[];
   isHorizontal?: boolean;
   plugins?: readonly ChartPlugin[];
+  title?: string;
+  subtitle?: string;
+  titleAlign?: 'left' | 'center' | 'right';
 }
 
 export interface CanvasDataRenderParams extends CanvasBaseRenderParams {
@@ -121,6 +125,9 @@ function buildTicksForAxis(
       position: scale.forward(v),
       major: true,
     }));
+  }
+  if (axis?.tickStep !== undefined && axis.tickStep > 0 && scale.type !== 'band') {
+    return generateIntervalTicks(scale, axis.tickStep, axis.maxTicks ?? 150);
   }
   return scale.ticks(axis?.tickCount ?? defaultCount);
 }
@@ -264,8 +271,8 @@ export function drawMarkerShape(
 }
 
 /**
- * Trace a polyline / curve through pixel coordinates (px, py) onto ctx.
- * Supports linear, step-before, step-after, step-mid, and Fritsch-Carlson monotone cubic splines.
+ * Trace a polyline / spline curve through pixel coordinates (px, py) onto ctx.
+ * Delegates to the shared math/curves generator (linear, monotone, natural, catmull-rom, cardinal, basis, steps).
  */
 function traceCurveSegment(
   ctx: CanvasRenderingContext2D,
@@ -273,81 +280,10 @@ function traceCurveSegment(
   pys: Float64Array,
   count: number,
   curve: CurveType,
-  moveToFirst = true
+  moveToFirst = true,
+  tension = 0.5
 ): void {
-  if (count <= 0) return;
-  if (moveToFirst) {
-    ctx.moveTo(pxs[0], pys[0]);
-  } else {
-    ctx.lineTo(pxs[0], pys[0]);
-  }
-  if (count === 1) return;
-
-  if (curve === 'linear' || count === 2) {
-    for (let i = 1; i < count; i++) {
-      ctx.lineTo(pxs[i], pys[i]);
-    }
-    return;
-  }
-
-  if (curve === 'step-after') {
-    for (let i = 1; i < count; i++) {
-      ctx.lineTo(pxs[i], pys[i - 1]);
-      ctx.lineTo(pxs[i], pys[i]);
-    }
-    return;
-  }
-
-  if (curve === 'step-before') {
-    for (let i = 1; i < count; i++) {
-      ctx.lineTo(pxs[i - 1], pys[i]);
-      ctx.lineTo(pxs[i], pys[i]);
-    }
-    return;
-  }
-
-  if (curve === 'step-mid') {
-    for (let i = 1; i < count; i++) {
-      const mx = (pxs[i - 1] + pxs[i]) * 0.5;
-      ctx.lineTo(mx, pys[i - 1]);
-      ctx.lineTo(mx, pys[i]);
-      ctx.lineTo(pxs[i], pys[i]);
-    }
-    return;
-  }
-
-  // Monotone cubic Hermite (Fritsch-Carlson) — zero overshoot!
-  const dx = new Float64Array(count - 1);
-  const slopes = new Float64Array(count - 1);
-  for (let i = 0; i < count - 1; i++) {
-    dx[i] = pxs[i + 1] - pxs[i];
-    slopes[i] = Math.abs(dx[i]) > 1e-9 ? (pys[i + 1] - pys[i]) / dx[i] : 0;
-  }
-  const tangents = new Float64Array(count);
-  tangents[0] = slopes[0];
-  tangents[count - 1] = slopes[count - 2];
-  for (let i = 1; i < count - 1; i++) {
-    const s0 = slopes[i - 1];
-    const s1 = slopes[i];
-    if (s0 * s1 <= 0) {
-      tangents[i] = 0;
-    } else {
-      const w0 = dx[i - 1] + 2 * dx[i];
-      const w1 = 2 * dx[i - 1] + dx[i];
-      tangents[i] = (w0 + w1) / (w0 / s0 + w1 / s1);
-    }
-  }
-  for (let i = 0; i < count - 1; i++) {
-    const h = dx[i] / 3;
-    ctx.bezierCurveTo(
-      pxs[i] + h,
-      pys[i] + tangents[i] * h,
-      pxs[i + 1] - h,
-      pys[i + 1] - tangents[i + 1] * h,
-      pxs[i + 1],
-      pys[i + 1]
-    );
-  }
+  traceCurvePath(ctx, pxs, pys, count, curve, moveToFirst, tension);
 }
 
 function resolveDataLabelConfig(
@@ -392,11 +328,38 @@ export function renderBackgroundLayer(params: CanvasBaseRenderParams): void {
     series,
     isHorizontal = false,
     plugins,
+    title,
+    subtitle,
+    titleAlign = 'left',
   } = params;
 
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = theme.background;
   ctx.fillRect(0, 0, width, height);
+
+  // Live Canvas Title & Subtitle header (aligned to plot grid)
+  if (title || subtitle) {
+    ctx.save();
+    const tx =
+      titleAlign === 'center'
+        ? plot.x + plot.width * 0.5
+        : titleAlign === 'right'
+        ? plot.x + plot.width
+        : plot.x;
+    ctx.textAlign = titleAlign;
+    ctx.textBaseline = 'top';
+    if (title) {
+      ctx.fillStyle = theme.text;
+      ctx.font = `700 13.5px ${theme.fontFamily}`;
+      ctx.fillText(title, snapPixel(tx, dpr), snapPixel(8, dpr));
+    }
+    if (subtitle) {
+      ctx.fillStyle = theme.textMuted;
+      ctx.font = `400 11px ${theme.fontFamily}`;
+      ctx.fillText(subtitle, snapPixel(tx, dpr), snapPixel(title ? 26 : 8, dpr));
+    }
+    ctx.restore();
+  }
 
   if (theme.plotBackground !== theme.background) {
     ctx.fillStyle = theme.plotBackground;
@@ -589,7 +552,7 @@ export function renderCanvasDataAndAxesLayer(params: CanvasDataRenderParams): nu
   // Reserve ReferenceBand label areas upfront so plugins, ReferenceLine badges, & data labels never collide with them
   for (let i = 0; i < annotations.length; i++) {
     const ann = annotations[i];
-    if (ann.type !== 'band' || !ann.label) continue;
+    if (ann.type !== 'band' || !ann.label || ann.showLabel === false) continue;
     ctx.font = `600 ${theme.fontSize}px ${theme.fontFamily}`;
     const tw = ctx.measureText(ann.label).width;
     const th = theme.fontSize + 4;
@@ -1035,14 +998,43 @@ function drawLineSeries(
   if (indices.length === 0) return 0;
 
   const curve = cfg.curve ?? 'linear';
+  const tension = cfg.curveTension ?? 0.5;
   const connectNulls = cfg.connectNulls ?? false;
   const lineWidth = s.lineWidthOverride ?? cfg.lineWidth ?? 2;
 
   ctx.save();
-  ctx.strokeStyle = withAlpha(s.color, opacity);
-  ctx.lineWidth = lineWidth;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
+
+  // Optional faint raw unsmoothed ghost trace when smooth.showRaw is enabled
+  if (s.rawYs && typeof cfg.smooth === 'object' && cfg.smooth.showRaw) {
+    const rawOp = (cfg.smooth.rawOpacity ?? 0.24) * opacity;
+    ctx.strokeStyle = withAlpha(s.color, rawOp);
+    ctx.lineWidth = Math.max(1, lineWidth * 0.72);
+    ctx.beginPath();
+    let rStarted = false;
+    for (let k = 0; k < indices.length; k++) {
+      const i = indices[k];
+      const rx = s.xs[i];
+      const ry = s.rawYs[i];
+      if (!Number.isFinite(rx) || !Number.isFinite(ry)) {
+        if (!connectNulls) rStarted = false;
+        continue;
+      }
+      const px = xScale.forward(rx);
+      const py = yScale.forward(ry);
+      if (!rStarted) {
+        ctx.moveTo(px, py);
+        rStarted = true;
+      } else {
+        ctx.lineTo(px, py);
+      }
+    }
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = withAlpha(s.color, opacity);
+  ctx.lineWidth = lineWidth;
   if (cfg.lineDash && cfg.lineDash.length > 0) {
     ctx.setLineDash([...cfg.lineDash]);
   }
@@ -1055,7 +1047,7 @@ function drawLineSeries(
   ctx.beginPath();
   const flushSegment = () => {
     if (segLen >= 2) {
-      traceCurveSegment(ctx, segX, segY, segLen, curve, true);
+      traceCurveSegment(ctx, segX, segY, segLen, curve, true, tension);
     } else if (segLen === 1) {
       ctx.moveTo(segX[0] - 0.5, segY[0]);
       ctx.lineTo(segX[0] + 0.5, segY[0]);
@@ -1246,11 +1238,15 @@ function drawAreaSeries(
   if (indices.length === 0) return 0;
 
   const curve = cfg.curve ?? 'linear';
-  const reverseCurve: CurveType =
-    curve === 'step-after' ? 'step-before' : curve === 'step-before' ? 'step-after' : curve;
+  const tension = cfg.curveTension ?? 0.5;
+  const reverseCurve: CurveType = reverseCurveType(curve);
   const connectNulls = cfg.connectNulls ?? false;
   const fillOpacity = (cfg.fillOpacity ?? 0.25) * opacity;
-  const lineWidth = s.lineWidthOverride ?? cfg.lineWidth ?? 2;
+  const isRangeBand = s.isRangeArea === true;
+  const defaultLW = isRangeBand ? 0 : 2;
+  const lineWidth = s.lineWidthOverride ?? cfg.lineWidth ?? defaultLW;
+  const strokeEdge = cfg.strokeEdge ?? (isRangeBand ? (lineWidth > 0 ? 'both' : 'none') : 'top');
+  const useGradient = cfg.gradient !== undefined ? cfg.gradient !== false : !isRangeBand;
 
   let basePixelY: number;
   if (typeof cfg.baseline === 'number') {
@@ -1263,7 +1259,7 @@ function drawAreaSeries(
 
   ctx.save();
   let fillStyle: string | CanvasGradient = withAlpha(s.color, fillOpacity);
-  if (cfg.gradient !== false) {
+  if (useGradient) {
     const gradObj = typeof cfg.gradient === 'object' ? cfg.gradient : null;
     const fromColor = gradObj?.fromColor ?? s.color;
     const toColor = gradObj?.toColor ?? s.color;
@@ -1288,16 +1284,16 @@ function drawAreaSeries(
     }
     // Fill polygon
     ctx.beginPath();
-    traceCurveSegment(ctx, segX, segY, segLen, curve, true);
+    traceCurveSegment(ctx, segX, segY, segLen, curve, true, tension);
     if (s.y0s) {
-      // Trace lower contour reversed (inverting step-before/step-after for exact stack seam alignment)
+      // Trace lower contour reversed (inverting step-before/step-after for exact stack/range seam alignment)
       const revX = new Float64Array(segLen);
       const revY = new Float64Array(segLen);
       for (let j = 0; j < segLen; j++) {
         revX[j] = segX[segLen - 1 - j];
         revY[j] = segY0[segLen - 1 - j];
       }
-      traceCurveSegment(ctx, revX, revY, segLen, reverseCurve, false);
+      traceCurveSegment(ctx, revX, revY, segLen, reverseCurve, false, tension);
     } else {
       ctx.lineTo(segX[segLen - 1], basePixelY);
       ctx.lineTo(segX[0], basePixelY);
@@ -1306,13 +1302,19 @@ function drawAreaSeries(
     ctx.fillStyle = fillStyle;
     ctx.fill();
 
-    // Stroke top line
-    if (lineWidth > 0) {
-      ctx.beginPath();
-      traceCurveSegment(ctx, segX, segY, segLen, curve, true);
+    // Stroke contour edge(s): 'top', 'both' (upper & lower range band edges), or 'none'
+    if (lineWidth > 0 && strokeEdge !== 'none') {
       ctx.strokeStyle = withAlpha(s.color, opacity);
       ctx.lineWidth = lineWidth;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
       if (cfg.lineDash && cfg.lineDash.length > 0) ctx.setLineDash([...cfg.lineDash]);
+
+      ctx.beginPath();
+      traceCurveSegment(ctx, segX, segY, segLen, curve, true, tension);
+      if (strokeEdge === 'both' && s.y0s) {
+        traceCurveSegment(ctx, segX, segY0, segLen, curve, true, tension);
+      }
       ctx.stroke();
       ctx.setLineDash([]);
     }
@@ -2277,7 +2279,7 @@ function renderForegroundAnnotations(
         ctx.lineTo(px, plot.y + plot.height);
         ctx.stroke();
 
-        if (ann.label) {
+        if (ann.label && ann.showLabel !== false) {
           ctx.font = `600 10.5px ${theme.fontFamily}`;
           const tw = ctx.measureText(ann.label).width;
           const bw = snapPixel(tw + 13, dpr);
@@ -2302,7 +2304,7 @@ function renderForegroundAnnotations(
         ctx.lineTo(plot.x + plot.width, py);
         ctx.stroke();
 
-        if (ann.label) {
+        if (ann.label && ann.showLabel !== false) {
           ctx.font = `600 10.5px ${theme.fontFamily}`;
           const tw = ctx.measureText(ann.label).width;
           const bw = snapPixel(tw + 13, dpr);
@@ -2345,7 +2347,7 @@ function renderForegroundAnnotations(
       ctx.lineWidth = crispLineWidth(1.5, dpr);
       ctx.stroke();
 
-      if (ann.label) {
+      if (ann.label && ann.showLabel !== false) {
         pointCallouts.push({ px, py, r, label: ann.label, sublabel: ann.sublabel, color });
       }
     } else if (ann.type === 'text') {
@@ -2754,6 +2756,7 @@ export function renderInteractionOverlay(params: InteractionOverlayParams): void
       const indices = selectLineIndices(focusSeries, xScale, plot, cfg.decimation ?? 'm4');
       if (indices.length >= 2) {
         const curve = cfg.curve ?? 'linear';
+        const tension = cfg.curveTension ?? 0.5;
         const connectNulls = cfg.connectNulls ?? false;
         const baseLW = focusSeries.lineWidthOverride ?? cfg.lineWidth ?? 2;
         const segX = new Float64Array(indices.length);
@@ -2765,7 +2768,7 @@ export function renderInteractionOverlay(params: InteractionOverlayParams): void
         ctx.lineCap = 'round';
         ctx.beginPath();
         const flushSeg = () => {
-          if (segLen >= 2) traceCurveSegment(ctx, segX, segY, segLen, curve, true);
+          if (segLen >= 2) traceCurveSegment(ctx, segX, segY, segLen, curve, true, tension);
           segLen = 0;
         };
         for (let k = 0; k < indices.length; k++) {
@@ -2956,10 +2959,14 @@ export function renderInteractionOverlay(params: InteractionOverlayParams): void
     ctx.font = `600 10px ${theme.monoFontFamily}`;
 
     if (crossXPos !== null && xAxis?.visible !== false) {
-      const valX =
+      const rawValX =
         !isHorizontal && hover.nearest && hover.nearest.seriesType !== 'scatter'
           ? hover.nearest.x
           : xScale.invert(crossXPos);
+      const valX =
+        xScale.type === 'time' || xScale.type === 'band'
+          ? rawValX
+          : roundForAxisDomain(rawValX, xScale.domain);
       const rawLabel =
         (!isHorizontal && hover.nearest?.xLabel) ||
         (xAxis?.tooltipFormat
@@ -2981,7 +2988,11 @@ export function renderInteractionOverlay(params: InteractionOverlayParams): void
     }
 
     if (crossYPos !== null && yAxis?.visible !== false) {
-      const valY = yScale.invert(crossYPos);
+      const rawValY = yScale.invert(crossYPos);
+      const valY =
+        yScale.type === 'time' || yScale.type === 'band'
+          ? rawValY
+          : roundForAxisDomain(rawValY, yScale.domain);
       const rawLabel = yAxis?.tooltipFormat
         ? yAxis.tooltipFormat(valY)
         : yAxis?.tickFormat
@@ -3001,7 +3012,11 @@ export function renderInteractionOverlay(params: InteractionOverlayParams): void
     }
 
     if (crossYPos !== null && yRightScale && yAxisRight?.visible !== false) {
-      const valYR = yRightScale.invert(crossYPos);
+      const rawValYR = yRightScale.invert(crossYPos);
+      const valYR =
+        yRightScale.type === 'time' || yRightScale.type === 'band'
+          ? rawValYR
+          : roundForAxisDomain(rawValYR, yRightScale.domain);
       const rawLabel = yAxisRight?.tooltipFormat
         ? yAxisRight.tooltipFormat(valYR)
         : yAxisRight?.tickFormat

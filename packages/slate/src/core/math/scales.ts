@@ -45,6 +45,51 @@ export function niceStep(span: number, targetCount: number): number {
   return step * mag;
 }
 
+export function generateIntervalTicks(
+  scale: Scale,
+  step: number,
+  maxTicks = 150
+): ScaleTick[] {
+  const [d0, d1] = scale.domain;
+  const lo = Math.min(d0, d1);
+  const hi = Math.max(d0, d1);
+  const span = hi - lo;
+  if (!Number.isFinite(span) || !Number.isFinite(step) || step <= 0) {
+    return scale.ticks();
+  }
+  if (span <= 0) {
+    return [{ value: lo, label: scale.format(lo), position: scale.forward(lo), major: true }];
+  }
+
+  // Safety cap: if requested interval would exceed maxTicks, scale step up by clean multiples (2, 5, 10)
+  const cap = Math.max(2, Math.min(500, Math.floor(maxTicks)));
+  let effStep = step;
+  if (span / effStep > cap) {
+    const ratio = span / (effStep * cap);
+    const mag = Math.pow(10, Math.floor(Math.log10(ratio)));
+    const norm = ratio / mag;
+    const mult = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+    effStep = step * mult * mag;
+  }
+
+  const startIdx = Math.ceil((lo - effStep * 1e-9) / effStep);
+  const endIdx = Math.floor((hi + effStep * 1e-9) / effStep);
+  const result: ScaleTick[] = [];
+  const limit = Math.min(endIdx, startIdx + cap + 2);
+  for (let idx = startIdx; idx <= limit; idx++) {
+    const rawV = idx * effStep;
+    const cleanV = Math.abs(rawV) < effStep * 1e-9 ? 0 : Number(rawV.toPrecision(12));
+    if (cleanV < lo - effStep * 1e-7 || cleanV > hi + effStep * 1e-7) continue;
+    result.push({
+      value: cleanV,
+      label: scale.type === 'time' ? scale.format(cleanV) : formatNumericValue(cleanV, effStep),
+      position: scale.forward(cleanV),
+      major: true,
+    });
+  }
+  return result;
+}
+
 export function niceDomain(d0: number, d1: number, count = 5): [number, number] {
   if (!Number.isFinite(d0) || !Number.isFinite(d1)) return [0, 1];
   if (d0 === d1) {
@@ -58,6 +103,18 @@ export function niceDomain(d0: number, d1: number, count = 5): [number, number] 
   const nLo = Math.floor(lo / step) * step;
   const nHi = Math.ceil(hi / step) * step;
   return reversed ? [nHi, nLo] : [nLo, nHi];
+}
+
+export function roundForAxisDomain(value: number, domain: readonly [number, number]): number {
+  if (!Number.isFinite(value)) return value;
+  const span = Math.abs(domain[1] - domain[0]);
+  if (!Number.isFinite(span) || span <= 0) return Number(value.toPrecision(4));
+  // Round to ~0.2% of visible domain span so cursor readouts stay crisp without trailing IEEE-754 noise
+  const step = Math.pow(10, Math.floor(Math.log10(span)) - 2);
+  if (!Number.isFinite(step) || step <= 0) return value;
+  const rounded = Math.round(value / step) * step;
+  const decimals = Math.max(0, Math.min(8, Math.ceil(-Math.log10(step))));
+  return Math.abs(rounded) < step * 1e-6 ? 0 : Number(rounded.toFixed(decimals));
 }
 
 export function formatNumericValue(value: number, step?: number): string {

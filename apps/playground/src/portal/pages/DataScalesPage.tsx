@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis,
   type ScaleType,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { ApiTable, CodeBlock, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
 
@@ -20,7 +20,7 @@ const AXIS_API_ROWS: readonly ApiRow[] = [
   { name: 'invert', type: 'boolean', defaultValue: 'false', description: 'Reverses axis direction (ideal for depth profiles, latency rankings, or bathymetry).' },
   { name: 'autoScaleOnZoom', type: 'boolean', defaultValue: 'false', description: 'On Y axes: automatically re-fits the Y domain to the visible X window during zoom and pan.' },
   { name: 'domainClamp', type: 'boolean | readonly [number, number]', defaultValue: 'true', description: 'Clamps pan/zoom to data bounds by default (true), explicit [min, max] limits, or false to disable.' },
-  { name: 'tickCount / tickValues', type: 'number / readonly number[]', defaultValue: 'auto', description: 'Hint target tick density or supply exact numeric tick values.' },
+  { name: 'tickCount / tickStep / tickValues', type: 'number / number / readonly number[]', defaultValue: 'auto', description: 'Hint target tick density, enforce a fixed numeric tick interval (safety-capped by maxTicks), or supply explicit tick values.' },
   { name: 'tickFormat', type: '(value: number | string, index: number) => string', defaultValue: 'scale default', description: 'Custom tick label formatter (also honored automatically by default tooltips & crosshair badges).' },
   { name: 'tooltipFormat', type: '(value: number | string) => string', defaultValue: 'undefined', description: 'Optional higher-precision formatter dedicated to tooltips and crosshair axis badges.' },
   { name: 'tickRotation', type: 'number', defaultValue: '0', description: 'Rotate X tick labels in degrees (e.g. -35 or -45 for long labels).' },
@@ -47,6 +47,7 @@ export function DataScalesPage({
   const [dashedGrid, setDashedGrid] = useState(true);
   const [plotBorder, setPlotBorder] = useState(true);
   const [naturalCase, setNaturalCase] = useState(false);
+  const [xStep, setXStep] = useState<number | undefined>(5);
 
   const scaleData = useMemo(() => {
     if (yScale === 'symlog') {
@@ -97,7 +98,7 @@ const columnar = {
         description="Switch scale transforms in real time. Scroll-zoom horizontally with autoScaleOnZoom active to see the Y domain continuously re-fit the visible slice while domainClamp prevents over-panning."
         code={`<ChartProvider theme="${theme}" tooltipMode="nearest" zoomPan={{ axes: 'x', inertia: true }}>
   <ChartCanvas height={290}>
-    <XAxis label="Observation Step" domainClamp={${clampX}} />
+    <XAxis label="Observation Step" domainClamp={${clampX}}${xStep ? ` tickStep={${xStep}}` : ''} />
     <YAxis
       type="${yScale}"
       label="Magnitude (${yScale})"
@@ -129,6 +130,21 @@ const columnar = {
                 domainClamp
               </button>
             </div>
+            <div className="control-group">
+              <span className="control-label">X tickStep</span>
+              <div className="seg-group">
+                {([undefined, 5, 10] as const).map((st) => (
+                  <button
+                    key={String(st)}
+                    type="button"
+                    className={`seg-btn ${xStep === st ? 'active' : ''}`}
+                    onClick={() => setXStep(st)}
+                  >
+                    {st === undefined ? 'Auto' : String(st)}
+                  </button>
+                ))}
+              </div>
+            </div>
           </>
         }
       >
@@ -136,7 +152,7 @@ const columnar = {
           <ChartToolbar exportFilename="slate-scales" showHistory={false} />
           <div className="plot-surface">
             <ChartCanvas height={290}>
-              <XAxis label="Observation Step" domainClamp={clampX} />
+              <XAxis label="Observation Step" domainClamp={clampX} tickStep={xStep} />
               <YAxis
                 type={yScale}
                 label={`Magnitude (${yScale})`}

@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis,
   useChartExport,
-} from 'slate';
+} from '@mjguillemette/slate';
 import { ApiTable, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
 
@@ -205,7 +205,7 @@ const result = await exportImage({
           </>
         }
       >
-        <ChartProvider theme={theme} tooltipMode="nearest" title="Export Specimen">
+        <ChartProvider theme={theme} tooltipMode="nearest" title="Export Specimen" showTitle={false}>
           <LiveExportInner data={data} dpr={dpr} exportW={exportW} includeLegend={includeLegend} watermark={watermark} />
         </ChartProvider>
       </DocExample>

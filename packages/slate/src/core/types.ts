@@ -12,7 +12,43 @@ export type SeriesType =
   | 'histogram'
   | 'boxplot';
 
-export type CurveType = 'linear' | 'monotone' | 'step-before' | 'step-after' | 'step-mid';
+export type CurveType =
+  | 'linear'
+  | 'monotone'
+  | 'natural'
+  | 'catmull-rom'
+  | 'cardinal'
+  | 'basis'
+  | 'step-before'
+  | 'step-after'
+  | 'step-mid';
+
+export type SmoothMethod = 'savitzky-golay' | 'gaussian' | 'loess' | 'sma' | 'ema';
+
+export interface SmoothConfig {
+  enabled?: boolean;
+  /** Smoothing algorithm (default 'savitzky-golay' for peak-preserving scientific smoothing) */
+  method?: SmoothMethod;
+  /** Window size in points for Savitzky-Golay (auto-rounded to odd >= 3), SMA, or EMA (default 7) */
+  window?: number;
+  /** Polynomial degree for Savitzky-Golay filter (2 or 3, default 2) */
+  order?: 2 | 3;
+  /** Gaussian kernel sigma in X-axis units (auto-derived if omitted), or LOESS fraction in (0, 1] (default 0.25) */
+  bandwidth?: number;
+  /** Render the original unsmoothed signal as a faint ghost trace behind the smoothed curve */
+  showRaw?: boolean;
+  /** Opacity of the unsmoothed ghost trace when showRaw is true (default 0.24) */
+  rawOpacity?: number;
+}
+
+export interface HistogramBinInput {
+  x0: number;
+  x1: number;
+  count: number;
+  density?: number;
+  probability?: number;
+  meta?: unknown;
+}
 
 export type ScatterShape = 'circle' | 'square' | 'triangle' | 'diamond' | 'cross';
 
@@ -201,6 +237,10 @@ export interface LineSeriesConfig extends BaseSeriesConfig {
   lineWidth?: number;
   lineDash?: readonly number[];
   curve?: CurveType;
+  /** Spline tension for 'cardinal' (0..1, default 0.5) or alpha for 'catmull-rom' (0..1, default 0.5 centripetal) */
+  curveTension?: number;
+  /** Optional signal smoothing filter applied before rendering (Savitzky-Golay, Gaussian, LOESS, SMA, EMA) */
+  smooth?: boolean | SmoothConfig;
   connectNulls?: boolean;
   showPoints?: boolean;
   pointRadius?: number;
@@ -222,7 +262,13 @@ export interface AreaSeriesConfig extends BaseSeriesConfig {
   lineDash?: readonly number[];
   fillOpacity?: number;
   gradient?: boolean | AreaGradientConfig;
+  /** Which contour edges to stroke when lineWidth > 0: 'top' (default for area), 'both' (upper & lower range band), or 'none' (default for y0 range bands) */
+  strokeEdge?: 'top' | 'both' | 'none';
   curve?: CurveType;
+  /** Spline tension for 'cardinal' (0..1, default 0.5) or alpha for 'catmull-rom' (0..1, default 0.5) */
+  curveTension?: number;
+  /** Optional signal smoothing filter applied to upper (and lower y0) contours */
+  smooth?: boolean | SmoothConfig;
   connectNulls?: boolean;
   baseline?: 'zero' | 'min' | number;
   stackGroup?: string;
@@ -262,8 +308,10 @@ export interface BarSeriesConfig extends BaseSeriesConfig {
 
 export interface HistogramSeriesConfig extends BaseSeriesConfig {
   type: 'histogram';
-  /** Raw numeric sample values */
-  values: NumericArray;
+  /** Raw numeric sample values (omit when supplying pre-aggregated `bins`) */
+  values?: NumericArray;
+  /** Pre-aggregated histogram bins from a server or ETL pipeline (skips browser binning while keeping tooltips & exports) */
+  bins?: readonly HistogramBinInput[];
   binMethod?: HistogramBinMethod;
   binCount?: number;
   binWidth?: number;
@@ -316,6 +364,10 @@ export interface AxisConfig {
   max?: number | 'auto' | 'dataMax';
   nice?: boolean;
   tickCount?: number;
+  /** Fixed numeric interval between ticks (automatically safety-capped by maxTicks on very small steps) */
+  tickStep?: number;
+  /** Safety ceiling on tick count when tickStep is used (default 150) */
+  maxTicks?: number;
   /** Explicit numeric tick values overriding automatic tick generation */
   tickValues?: readonly number[];
   tickFormat?: (value: number | string, index: number) => string;
@@ -410,7 +462,11 @@ export interface ReferenceLineAnnotation {
   yAxisId?: 'left' | 'right';
   value: XValue;
   label?: string;
+  /** Explicitly show or hide the label badge (defaults to true when label is provided) */
+  showLabel?: boolean;
   labelPosition?: 'start' | 'center' | 'end';
+  /** Expand the corresponding axis auto-domain to include this reference line value */
+  includeInDomain?: boolean;
   color?: string;
   lineWidth?: number;
   lineDash?: readonly number[];
@@ -426,6 +482,10 @@ export interface ReferenceBandAnnotation {
   from: XValue;
   to: XValue;
   label?: string;
+  /** Explicitly show or hide the band label (defaults to true when label is provided) */
+  showLabel?: boolean;
+  /** Expand the corresponding axis auto-domain to include [from, to] */
+  includeInDomain?: boolean;
   color?: string;
   opacity?: number;
   borderColor?: string;
@@ -441,6 +501,8 @@ export interface PointAnnotationConfig {
   yAxisId?: 'left' | 'right';
   label?: string;
   sublabel?: string;
+  /** Explicitly show or hide the callout box (defaults to true when label is provided) */
+  showLabel?: boolean;
   color?: string;
   radius?: number;
   meta?: unknown;
@@ -514,6 +576,7 @@ export interface HistogramBin {
   value: number;
   y0: number;
   y1: number;
+  meta?: unknown;
 }
 
 export interface BoxPlotOutlier {
@@ -568,6 +631,10 @@ export interface CompiledSeries {
   lineWidthOverride?: number;
   /** Whether this series belongs to a 100%-normalized stack group */
   isPercentStacked?: boolean;
+  /** True when an AreaSeries carries an explicit lower contour (y0) rather than stacking to baseline */
+  isRangeArea?: boolean;
+  /** Preserved raw (unsmoothed) Y buffer when `smooth` is enabled on line/area series */
+  rawYs?: Float64Array | null;
   visible: boolean;
   yAxisId: 'left' | 'right';
   zIndex: number;
@@ -805,16 +872,24 @@ export interface ChartConfig {
   initialState?: Partial<ChartSavedState>;
   /** Controlled viewport domain override */
   viewport?: Partial<ViewportDomain>;
+  /** Controlled series visibility map (keyed by series id) — takes precedence over internal legend toggles */
+  visibility?: Readonly<Record<string, boolean>>;
+  /** Callback fired whenever series visibility changes via Legend, API, or ContextMenu */
+  onVisibilityChange?: (visibility: Record<string, boolean>, changedSeriesId?: string) => void;
   /** Callbacks for controlled state & external store synchronization */
   onViewportChange?: (domain: ViewportDomain, isZoomed: boolean) => void;
   onHoverChange?: (hover: HoverState) => void;
   onSelectionChange?: (selection: SelectionState) => void;
   onAnnotationsChange?: (annotations: readonly AnnotationConfig[]) => void;
   onStateChange?: (state: ChartSavedState) => void;
-  /** Title rendered on export or header */
+  /** Title rendered live on ChartCanvas (unless showTitle === false) and on PNG/SVG exports */
   title?: string;
-  /** Optional subtitle used on exports or metadata */
+  /** Optional subtitle rendered live on ChartCanvas (unless showTitle === false) and on exports */
   subtitle?: string;
+  /** Show/hide title & subtitle directly on the interactive ChartCanvas (defaults to true when title or subtitle is set) */
+  showTitle?: boolean;
+  /** Horizontal alignment of the live canvas title & subtitle (default 'left') */
+  titleAlign?: 'left' | 'center' | 'right';
   /** Draw a crisp DPR-snapped frame border around the plot area */
   plotBorder?: boolean | { color?: string; width?: number };
   /** High-performance dimming opacity for non-hovered series on legend/chart emphasis */

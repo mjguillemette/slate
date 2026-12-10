@@ -3,6 +3,7 @@ import {
   ChartCanvas,
   ChartProvider,
   ChartToolbar,
+  ContextMenu,
   Legend,
   LineSeries,
   ReferenceBand,
@@ -12,7 +13,8 @@ import {
   YAxis,
   type CurveType,
   type ScatterShape,
-} from 'slate';
+  type SmoothMethod,
+} from '@mjguillemette/slate';
 import { ApiTable, Callout, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
 
@@ -20,7 +22,9 @@ const LINE_API_ROWS: readonly ApiRow[] = [
   { name: 'id', type: 'string', defaultValue: 'auto', description: 'Unique series identifier (auto-generated via useId() in JSX mode).' },
   { name: 'name', type: 'string', defaultValue: 'id', description: 'Display name shown in Legend, Tooltip, and CSV headers.' },
   { name: 'data', type: 'SeriesDataInput', required: true, description: 'Object array { x, y }, tuples [x, y], or columnar { x: Float64Array, y: Float64Array }.' },
-  { name: 'curve', type: "'linear' | 'monotone' | 'step-before' | 'step-after' | 'step-mid'", defaultValue: "'linear'", description: 'Interpolation algorithm. Monotone uses Fritsch-Carlson cubic Hermite splines (zero overshoot).' },
+  { name: 'curve', type: "'linear' | 'monotone' | 'natural' | 'catmull-rom' | 'cardinal' | 'basis' | 'step-before' | 'step-after' | 'step-mid'", defaultValue: "'linear'", description: 'Spline / step interpolation: Fritsch-Carlson monotone, O(n) C² natural cubic, centripetal Catmull-Rom, cardinal, convex-hull basis B-spline, or step modes.' },
+  { name: 'curveTension', type: 'number', defaultValue: '0.5', description: 'Tension [0..1] for cardinal splines or alpha parameterization for catmull-rom splines.' },
+  { name: 'smooth', type: 'boolean | SmoothConfig', defaultValue: 'false', description: 'Apply signal smoothing (Savitzky-Golay, Gaussian kernel, LOESS, SMA, or EMA) with optional raw ghost trace (showRaw: true).' },
   { name: 'lineWidth', type: 'number', defaultValue: '2', description: 'Stroke thickness in CSS pixels.' },
   { name: 'lineDash', type: 'readonly number[]', defaultValue: 'undefined', description: 'Canvas dash array such as [5, 3] or [2, 2].' },
   { name: 'connectNulls', type: 'boolean', defaultValue: 'false', description: 'Bridge across null/NaN gaps instead of splitting into disjoint segments.' },
@@ -52,6 +56,21 @@ export function LineChartPage({
   const [pointShape, setPointShape] = useState<ScatterShape>('circle');
   const [showEndLabels, setShowEndLabels] = useState(true);
   const [stepMode, setStepMode] = useState<CurveType>('step-after');
+  const [smoothMethod, setSmoothMethod] = useState<'none' | SmoothMethod>('savitzky-golay');
+  const [smoothWindow, setSmoothWindow] = useState(9);
+  const [showRawGhost, setShowRawGhost] = useState(true);
+  const [smoothCurve, setSmoothCurve] = useState<CurveType>('natural');
+
+  const noisySignal = useMemo(() => {
+    const out: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i <= 72; i++) {
+      const peak1 = 44 * Math.exp(-Math.pow((i - 22) / 5.5, 2));
+      const peak2 = 28 * Math.exp(-Math.pow((i - 52) / 7.5, 2));
+      const noise = Math.sin(i * 2.9) * 3.8 + Math.cos(i * 5.1) * 2.6 + Math.sin(i * 8.3) * 1.4;
+      out.push({ x: i, y: Number((18 + peak1 + peak2 + noise).toFixed(2)) });
+    }
+    return out;
+  }, []);
 
   const data = useMemo(() => {
     const primary: Array<{ x: number; y: number | null }> = [];
@@ -144,7 +163,7 @@ export function LineChartPage({
             <div className="control-group">
               <span className="control-label">Curve</span>
               <div className="seg-group">
-                {(['monotone', 'linear', 'step-after'] as CurveType[]).map((c) => (
+                {(['monotone', 'natural', 'catmull-rom', 'cardinal', 'basis', 'linear', 'step-after'] as CurveType[]).map((c) => (
                   <button key={c} type="button" className={`seg-btn ${curve === c ? 'active' : ''}`} onClick={() => setCurve(c)}>
                     {c}
                   </button>
@@ -184,9 +203,8 @@ export function LineChartPage({
           theme={theme}
           tooltipMode="x"
           crosshair={{ x: true, y: true, labels: true }}
-          title="Multi-Series Line Chart"
         >
-          <ChartToolbar exportFilename="slate-line" />
+          <ChartToolbar exportFilename="slate-line" exportOptions={{ title: 'Multi-Series Line Chart' }} />
           <div className="plot-surface">
             <ChartCanvas height={310}>
               <XAxis label="Training Epoch" />
@@ -240,6 +258,90 @@ export function LineChartPage({
                 lineWidth={1.5}
               />
               <Tooltip />
+              <ContextMenu exportFilename="slate-line" />
+            </ChartCanvas>
+          </div>
+          <Legend showHoverValues />
+        </ChartProvider>
+      </DocExample>
+
+      <DocExample
+        id="line-smoothing"
+        kicker="Signal Smoothing & Spline Interpolation"
+        title="Savitzky-Golay, Gaussian, LOESS & C² Cubic Splines"
+        description="Pass smooth={{ method, window, showRaw }} directly to LineSeries or AreaSeries. Savitzky-Golay fits local quadratic/cubic polynomials that preserve sharp peak amplitudes far better than simple moving averages, while keeping the raw noisy trace optionally visible behind the filtered signal."
+        code={`<LineSeries
+  id="sensor"
+  name="Measured Signal"
+  data={noisySignal}
+  curve="${smoothCurve}"${
+    smoothMethod !== 'none'
+      ? `\n  smooth={{ method: '${smoothMethod}', window: ${smoothWindow}, bandwidth: ${(smoothWindow / 36).toFixed(2)}, showRaw: ${showRawGhost} }}`
+      : ''
+  }
+  lineWidth={2.2}
+/>`}
+        controls={
+          <>
+            <div className="control-group">
+              <span className="control-label">Filter</span>
+              <div className="seg-group">
+                {(['none', 'savitzky-golay', 'gaussian', 'loess', 'ema'] as const).map((m) => (
+                  <button key={m} type="button" className={`seg-btn ${smoothMethod === m ? 'active' : ''}`} onClick={() => setSmoothMethod(m)}>
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="control-group">
+              <span className="control-label">Spline</span>
+              <select className="select-input" value={smoothCurve} onChange={(e) => setSmoothCurve(e.target.value as CurveType)}>
+                <option value="natural">natural (C² cubic)</option>
+                <option value="catmull-rom">catmull-rom (centripetal)</option>
+                <option value="monotone">monotone (Fritsch-Carlson)</option>
+                <option value="cardinal">cardinal</option>
+                <option value="basis">basis (B-spline)</option>
+                <option value="linear">linear</option>
+              </select>
+            </div>
+            {smoothMethod !== 'none' && (
+              <>
+                <div className="control-group">
+                  <span className="control-label">Window: {smoothWindow}</span>
+                  <input type="range" min={5} max={21} step={2} value={smoothWindow} onChange={(e) => setSmoothWindow(Number(e.target.value))} style={{ width: 84 }} />
+                </div>
+                <button type="button" className={`seg-btn standalone-btn ${showRawGhost ? 'active' : ''}`} onClick={() => setShowRawGhost((v) => !v)}>
+                  Raw Ghost
+                </button>
+              </>
+            )}
+          </>
+        }
+      >
+        <ChartProvider theme={theme} tooltipMode="nearest">
+          <div className="plot-surface">
+            <ChartCanvas height={270}>
+              <XAxis label="Sample Index" />
+              <YAxis label="Intensity (a.u.)" />
+              <LineSeries
+                id="noisy-signal"
+                name={smoothMethod === 'none' ? 'Raw Signal' : `Smoothed (${smoothMethod})`}
+                data={noisySignal}
+                curve={smoothCurve}
+                lineWidth={2.2}
+                smooth={
+                  smoothMethod === 'none'
+                    ? false
+                    : {
+                        method: smoothMethod,
+                        window: smoothWindow,
+                        bandwidth: smoothMethod === 'gaussian' ? smoothWindow * 0.35 : smoothWindow / 36,
+                        showRaw: showRawGhost,
+                      }
+                }
+              />
+              <Tooltip />
+              <ContextMenu exportFilename="slate-smoothing" />
             </ChartCanvas>
           </div>
           <Legend showHoverValues />
