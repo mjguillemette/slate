@@ -3,11 +3,14 @@ import type { ChartEngine, PlotClickEvent, PlotContextMenuEvent } from '../core/
 import type { ChartSyncGroup } from '../core/sync.js';
 import type { ChartConfig } from '../core/types.js';
 import { ChartProvider, useChartEngine } from './context.js';
-import { useChartTheme } from './hooks.js';
+import { useChartTheme, useHover, useLegend, useViewport } from './hooks.js';
 
 export interface ChartCanvasProps {
   width?: number | string;
+  /** Explicit CSS height (defaults to 380 unless `aspectRatio` is provided, in which case height is `'auto'`) */
   height?: number | string;
+  /** Proportional CSS aspect-ratio (e.g. `2` or `'16 / 9'` or `'2 / 1'`) so the chart scales cleanly with width without a fixed height wrapper */
+  aspectRatio?: number | string;
   className?: string;
   style?: React.CSSProperties;
   ariaLabel?: string;
@@ -25,13 +28,94 @@ const LAYER_STYLE: React.CSSProperties = {
   pointerEvents: 'none',
 };
 
+const SR_ONLY_STYLE: React.CSSProperties = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  overflow: 'hidden',
+  clip: 'rect(0, 0, 0, 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
+};
+
+function A11yLiveAnnouncer() {
+  const engine = useChartEngine();
+  const hover = useHover();
+  if (!engine.getA11yConfig().enabled) return null;
+  const announcement =
+    hover.active && hover.nearest ? engine.formatA11yPointLabel(hover.nearest) : '';
+  return (
+    <div aria-live="polite" aria-atomic="true" style={SR_ONLY_STYLE}>
+      {announcement}
+    </div>
+  );
+}
+
+function A11yPointOverlay() {
+  const engine = useChartEngine();
+  // Recompute positioned DOM buttons whenever viewport, layout, a11y config, or visibility changes
+  useViewport();
+  useLegend();
+  if (!engine.getA11yConfig().tabThroughPoints) return null;
+  const points = engine.getA11yPoints();
+  if (points.length === 0) return null;
+
+  return (
+    <div
+      role="group"
+      aria-label="Chart data points"
+      style={{
+        position: 'absolute',
+        inset: 0,
+        pointerEvents: 'none',
+        overflow: 'hidden',
+      }}
+    >
+      {points.map((pt) => (
+        <button
+          key={`${pt.seriesId}-${pt.index}`}
+          type="button"
+          data-slate-a11y-point="true"
+          aria-label={engine.formatA11yPointLabel(pt)}
+          onFocus={() => engine.focusPoint(pt.seriesId, pt.index)}
+          onBlur={() => {
+            if (!engine.getHoverSnapshot().pinned) engine.clearHover();
+          }}
+          onClick={(e) => {
+            engine.focusPoint(pt.seriesId, pt.index);
+            engine.activateFocusedPoint(e.shiftKey);
+          }}
+          style={{
+            position: 'absolute',
+            left: pt.pixelX - 8,
+            top: pt.pixelY - 8,
+            width: 16,
+            height: 16,
+            padding: 0,
+            margin: 0,
+            border: 'none',
+            borderRadius: pt.shape === 'diamond' ? 0 : '50%',
+            background: 'transparent',
+            pointerEvents: 'none',
+            cursor: 'pointer',
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
 /**
  * Renders the 4 layered Canvas 2D + WebGL2 chart surfaces with automatic
- * ResizeObserver responsiveness, keyboard accessibility, and DOM overlay slots.
+ * ResizeObserver responsiveness, proportional aspectRatio sizing, WAI-ARIA keyboard
+ * navigation, optional per-point Tab buttons, and DOM overlay slots.
  */
 export function ChartCanvas({
   width = '100%',
-  height = 380,
+  height,
+  aspectRatio,
   className,
   style,
   ariaLabel,
@@ -127,18 +211,22 @@ export function ChartCanvas({
   }, [engine, onContextMenu]);
 
   const theme = useChartTheme();
+  const cfg = engine.getConfig();
+  const resolvedHeight = height !== undefined ? height : aspectRatio !== undefined ? 'auto' : 380;
 
   return (
     <div
       ref={containerRef}
       role="figure"
       tabIndex={0}
-      aria-label={ariaLabel ?? engine.getConfig().title ?? 'Interactive data visualization'}
+      aria-label={ariaLabel ?? cfg.title ?? 'Interactive data visualization'}
+      aria-roledescription="interactive chart"
       className={className}
       style={{
         position: 'relative',
         width,
-        height,
+        height: resolvedHeight,
+        ...(aspectRatio !== undefined ? { aspectRatio } : {}),
         overflow: 'hidden',
         userSelect: 'none',
         touchAction: 'none',
@@ -152,6 +240,8 @@ export function ChartCanvas({
       <canvas ref={webglRef} style={LAYER_STYLE} />
       <canvas ref={dataRef} style={LAYER_STYLE} />
       <canvas ref={overlayRef} style={LAYER_STYLE} />
+      <A11yLiveAnnouncer />
+      <A11yPointOverlay />
       {/* Overlay layer for React Tooltips, CustomAnnotations, and declarative registration children */}
       <div
         style={{
@@ -170,6 +260,8 @@ export function ChartCanvas({
 export interface ChartProps extends ChartConfig {
   width?: number | string;
   height?: number | string;
+  /** Proportional CSS aspect-ratio (e.g. `2` or `'16 / 9'` or `'2 / 1'`) so the chart scales cleanly with width without a fixed height wrapper */
+  aspectRatio?: number | string;
   className?: string;
   style?: React.CSSProperties;
   ariaLabel?: string;
@@ -193,7 +285,8 @@ function EngineRefBridge({ engineRef }: { engineRef?: React.Ref<ChartEngine | nu
  */
 export function Chart({
   width = '100%',
-  height = 380,
+  height,
+  aspectRatio,
   className,
   style,
   ariaLabel,
@@ -210,6 +303,7 @@ export function Chart({
       <ChartCanvas
         width={width}
         height={height}
+        aspectRatio={aspectRatio}
         className={className}
         style={style}
         ariaLabel={ariaLabel}

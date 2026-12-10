@@ -78,6 +78,8 @@ export interface DataPointObject {
   y0?: number;
   size?: number;
   color?: string;
+  /** Optional per-point marker shape override (ScatterSeries & LineSeries with showPoints) */
+  shape?: ScatterShape;
   label?: string;
   meta?: unknown;
 }
@@ -95,6 +97,8 @@ export interface ColumnarData {
   size?: NumericArray;
   /** Optional per-point CSS color overrides */
   color?: readonly string[];
+  /** Optional per-point marker shape overrides */
+  shape?: readonly ScatterShape[];
   /** Optional per-point arbitrary metadata */
   meta?: readonly unknown[];
 }
@@ -189,6 +193,8 @@ export interface ItemStyleOverride {
   strokeColor?: string;
   strokeWidth?: number;
   pointRadius?: number;
+  /** Optional per-point marker shape override (circle, square, triangle, diamond, cross) */
+  shape?: ScatterShape;
 }
 
 export interface AreaGradientConfig {
@@ -282,6 +288,22 @@ export interface AreaSeriesConfig extends BaseSeriesConfig {
   decimation?: 'm4' | 'lttb' | 'none';
 }
 
+export interface ClampOutliersConfig {
+  enabled?: boolean;
+  /** Marker shape used for points dynamically clamped to the visible plot boundary (default 'diamond') */
+  shape?: ScatterShape;
+  /** Optional fill color override for boundary-clamped outliers */
+  color?: string;
+  /** Optional stroke color override for boundary-clamped outliers */
+  strokeColor?: string;
+  /** Optional stroke width override for boundary-clamped outliers */
+  strokeWidth?: number;
+  /** Optional marker radius override for boundary-clamped outliers */
+  pointRadius?: number;
+  /** Pixel inset inside the plot edge where clamped markers sit (default 6) */
+  inset?: number;
+}
+
 export interface ScatterSeriesConfig extends BaseSeriesConfig {
   type: 'scatter';
   data: SeriesDataInput;
@@ -291,6 +313,11 @@ export interface ScatterSeriesConfig extends BaseSeriesConfig {
   strokeWidth?: number;
   /** Map point size field to pixel radius range [minR, maxR] */
   sizeRange?: readonly [number, number];
+  /**
+   * Dynamically clamp off-scale points to the visible plot edge (defaulting to diamond markers)
+   * while preserving true unclamped coordinates for tooltips, CSV export, and zoom/pan reveal!
+   */
+  clampOutliers?: boolean | ClampOutliersConfig;
 }
 
 export interface BarSeriesConfig extends BaseSeriesConfig {
@@ -465,6 +492,8 @@ export interface ReferenceLineAnnotation {
   /** Explicitly show or hide the label badge (defaults to true when label is provided) */
   showLabel?: boolean;
   labelPosition?: 'start' | 'center' | 'end';
+  /** Render badge inside the plot rect ('inside', default) or in the outer top/right axis gutter ('outside') */
+  labelPlacement?: 'inside' | 'outside';
   /** Expand the corresponding axis auto-domain to include this reference line value */
   includeInDomain?: boolean;
   color?: string;
@@ -493,6 +522,35 @@ export interface ReferenceBandAnnotation {
   meta?: unknown;
 }
 
+export interface ReferenceBoxAnnotation {
+  id: string;
+  type: 'box';
+  /** Left X bound in data units (omit to extend seamlessly to the left plot edge) */
+  xMin?: XValue;
+  /** Right X bound in data units (omit to extend seamlessly to the right plot edge) */
+  xMax?: XValue;
+  /** Lower Y bound in data units (omit to extend seamlessly to the bottom plot edge) */
+  yMin?: number;
+  /** Upper Y bound in data units (omit to extend seamlessly to the top plot edge) */
+  yMax?: number;
+  yAxisId?: 'left' | 'right';
+  color?: string;
+  /** Fill opacity (defaults to 0.14; set 1 for opaque pastel quadrants rendered cleanly BEHIND gridlines) */
+  opacity?: number;
+  borderColor?: string;
+  borderWidth?: number;
+  borderDash?: readonly number[];
+  label?: string;
+  sublabel?: string;
+  showLabel?: boolean;
+  /** Corner or center alignment for the label inside the 2D box (default 'top-left') */
+  labelAlign?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'center';
+  labelColor?: string;
+  /** Expand X and/or Y auto-domains to include finite box bounds */
+  includeInDomain?: boolean;
+  meta?: unknown;
+}
+
 export interface PointAnnotationConfig {
   id: string;
   type: 'point';
@@ -503,6 +561,8 @@ export interface PointAnnotationConfig {
   sublabel?: string;
   /** Explicitly show or hide the callout box (defaults to true when label is provided) */
   showLabel?: boolean;
+  /** Marker & focal ring silhouette shape (default 'circle'; e.g. 'diamond' for selected boundary outliers) */
+  shape?: ScatterShape;
   color?: string;
   radius?: number;
   meta?: unknown;
@@ -528,6 +588,7 @@ export interface TextAnnotationConfig {
 export type AnnotationConfig =
   | ReferenceLineAnnotation
   | ReferenceBandAnnotation
+  | ReferenceBoxAnnotation
   | PointAnnotationConfig
   | TextAnnotationConfig;
 
@@ -645,6 +706,7 @@ export interface CompiledSeries {
   y0s: Float64Array | null;
   sizes: Float32Array | null;
   pointColors: readonly string[] | null;
+  pointShapes?: readonly ScatterShape[] | null;
   metas: readonly unknown[] | null;
   pointCount: number;
   isMonotonicX: boolean;
@@ -674,6 +736,10 @@ export interface HoverItem {
   pixelX: number;
   pixelY: number;
   distance: number;
+  /** Effective marker shape of the hovered point (e.g. 'diamond' for outliers) */
+  shape?: ScatterShape;
+  /** True when the hovered scatter point is dynamically clamped to the plot boundary */
+  clamped?: boolean;
   meta?: unknown;
   /** Extra info for stacked bars / histograms / boxplots */
   bar?: { y0: number; y1: number; value: number; percent?: number };
@@ -838,12 +904,30 @@ export interface ChartPlugin {
   readonly id: string;
   /** Optional hint telling layout to reserve right gutter space for direct endpoint labels */
   readonly hasEndLabel?: boolean;
-  /** Draw inside clipped plot rect BEFORE series marks (e.g., confidence bands, custom zones) */
+  /** Draw inside clipped plot rect strictly BEHIND gridlines & data (ideal for opaque quadrant/zone fills) */
+  beforeGrid?(context: PluginDrawContext): void;
+  /** Draw inside clipped plot rect ABOVE gridlines and BEFORE series marks (e.g., confidence bands) */
   beforeData?(context: PluginDrawContext): void;
   /** Draw inside clipped plot rect AFTER series marks (e.g., regression lines, error bars, labels) */
   afterData?(context: PluginDrawContext): void;
   /** Draw on the fast interaction overlay canvas (e.g., custom cursors, measure tools) */
   afterOverlay?(context: PluginDrawContext & { hover: HoverState; selection: SelectionState }): void;
+}
+
+export interface A11yConfig {
+  /** Enable keyboard point cycling & ARIA live-region announcements (default true) */
+  enabled?: boolean;
+  /** Allow ArrowLeft/ArrowRight/PageUp/PageDown/Enter keyboard cycling through data points (default true) */
+  keyboardNavigation?: boolean;
+  /** Render individual Tab-focusable button elements for each visible datum (up to maxFocusablePoints; default false — uses WAI-ARIA roving navigation instead) */
+  tabThroughPoints?: boolean;
+  /** Maximum number of individual DOM focus buttons rendered when tabThroughPoints is true (default 200) */
+  maxFocusablePoints?: number;
+  /** Custom screen-reader label builder for each focused/tabbed data point */
+  pointLabel?: (
+    item: HoverItem,
+    helpers: { formatX: (v: number) => string; formatY: (v: number) => string }
+  ) => string;
 }
 
 export interface ChartConfig {
@@ -896,6 +980,8 @@ export interface ChartConfig {
   dimOpacity?: number;
   /** Show crosshair line & optional axis coordinate badges on hover */
   crosshair?: boolean | CrosshairConfig;
+  /** Keyboard point navigation & screen-reader accessibility options (enabled by default) */
+  a11y?: boolean | A11yConfig;
 }
 
 export type StoreTopic =

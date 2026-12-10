@@ -10,9 +10,11 @@ import {
 import { createScale, type Scale, type SymLogScale } from './math/scales.js';
 import { sliceVisibleRange } from './math/stats.js';
 import {
+  projectScatterPoint,
   renderBackgroundLayer,
   renderCanvasDataAndAxesLayer,
   renderInteractionOverlay,
+  resolveClampOutliersConfig,
   resolveScaleValue,
 } from './render/canvasRenderer.js';
 import { WebGL2Renderer } from './render/webglRenderer.js';
@@ -20,8 +22,10 @@ import { performHitTest, SpatialPointGrid } from './spatial/hitTest.js';
 import type { ChartSyncGroup, SyncParticipant } from './sync.js';
 import { resolveTheme } from './theme.js';
 import type {
+  A11yConfig,
   ActiveRenderer,
   AnnotationConfig,
+  AreaSeriesConfig,
   AxisConfig,
   ChartConfig,
   ChartPlugin,
@@ -30,6 +34,7 @@ import type {
   CompiledSeries,
   ExportImageOptions,
   ExportSVGOptions,
+  HoverItem,
   HoverState,
   InteractionMode,
   LineSeriesConfig,
@@ -38,6 +43,7 @@ import type {
   RenderMetrics,
   RendererMode,
   ScatterSeriesConfig,
+  ScatterShape,
   SelectionState,
   SeriesConfig,
   SeriesDataInput,
@@ -244,6 +250,7 @@ export class ChartEngine {
   private hover: HoverState = EMPTY_HOVER;
   private selection: SelectionState = EMPTY_SELECTION;
   private highlightedSeriesId: string | null = null;
+  private keyboardFocus: { seriesId: string; index: number } | null = null;
   private brushRect: { x0: number; y0: number; x1: number; y1: number } | null = null;
 
   // Mounted DOM surfaces
@@ -560,10 +567,13 @@ export class ChartEngine {
     this.rendererMode = nextConfig.renderer ?? 'auto';
 
     let annotationsDomainChanged = false;
+    let annotationsGutterChanged = false;
     if (nextConfig.annotations !== prev.annotations && nextConfig.annotations !== undefined) {
       const hadDomainAnn = this.hasDomainAnnotations(this.imperativeAnnotations);
+      const hadGutterAnn = this.hasOutsideGutterAnnotations(this.imperativeAnnotations);
       this.imperativeAnnotations = [...nextConfig.annotations];
       annotationsDomainChanged = hadDomainAnn || this.hasDomainAnnotations(this.imperativeAnnotations);
+      annotationsGutterChanged = hadGutterAnn || this.hasOutsideGutterAnnotations(this.imperativeAnnotations);
       this.emit(['annotations']);
     }
 
@@ -623,7 +633,9 @@ export class ChartEngine {
     if (
       prev.padding !== nextConfig.padding ||
       prev.plugins !== nextConfig.plugins ||
+      prev.a11y !== nextConfig.a11y ||
       titleLayoutChanged ||
+      annotationsGutterChanged ||
       viewportChanged
     ) {
       this.computeLayout();
@@ -948,10 +960,34 @@ export class ChartEngine {
     this.scheduleDeclarativeCompile(false);
   }
 
+  private isDomainAnnotation(a: AnnotationConfig | undefined): boolean {
+    return (
+      a !== undefined &&
+      (a.type === 'line' || a.type === 'band' || a.type === 'box') &&
+      Boolean(a.includeInDomain)
+    );
+  }
+
   private hasDomainAnnotations(list: readonly AnnotationConfig[]): boolean {
     for (let i = 0; i < list.length; i++) {
-      const a = list[i];
-      if ((a.type === 'line' || a.type === 'band') && a.includeInDomain) return true;
+      if (this.isDomainAnnotation(list[i])) return true;
+    }
+    return false;
+  }
+
+  private isOutsideGutterAnnotation(a: AnnotationConfig | undefined): boolean {
+    return (
+      a !== undefined &&
+      a.type === 'line' &&
+      a.labelPlacement === 'outside' &&
+      Boolean(a.label) &&
+      a.showLabel !== false
+    );
+  }
+
+  private hasOutsideGutterAnnotations(list: readonly AnnotationConfig[]): boolean {
+    for (let i = 0; i < list.length; i++) {
+      if (this.isOutsideGutterAnnotation(list[i])) return true;
     }
     return false;
   }
@@ -982,9 +1018,8 @@ export class ChartEngine {
 
   upsertDeclarativeAnnotation(id: string, ann: AnnotationConfig): void {
     const prev = this.declarativeAnnotations.get(id);
-    const affectsDomain =
-      ((ann.type === 'line' || ann.type === 'band') && ann.includeInDomain) ||
-      (prev !== undefined && (prev.type === 'line' || prev.type === 'band') && prev.includeInDomain);
+    const affectsDomain = this.isDomainAnnotation(ann) || this.isDomainAnnotation(prev);
+    const affectsGutter = this.isOutsideGutterAnnotation(ann) || this.isOutsideGutterAnnotation(prev);
     this.declarativeAnnotations.set(id, ann);
     this.dirtyBase = true;
     this.dirtyData = true;
@@ -992,6 +1027,11 @@ export class ChartEngine {
     if (affectsDomain) {
       this.scheduleDeclarativeCompile(false);
     } else {
+      if (affectsGutter) {
+        this.computeLayout();
+        this.rebuildScales();
+        this.emit(['layout', 'viewport']);
+      }
       this.scheduleRender();
     }
   }
@@ -999,14 +1039,19 @@ export class ChartEngine {
   removeDeclarativeAnnotation(id: string): void {
     const prev = this.declarativeAnnotations.get(id);
     if (this.declarativeAnnotations.delete(id)) {
-      const affectsDomain =
-        prev !== undefined && (prev.type === 'line' || prev.type === 'band') && prev.includeInDomain;
+      const affectsDomain = this.isDomainAnnotation(prev);
+      const affectsGutter = this.isOutsideGutterAnnotation(prev);
       this.dirtyBase = true;
       this.dirtyData = true;
       this.emit(['annotations']);
       if (affectsDomain) {
         this.scheduleDeclarativeCompile(false);
       } else {
+        if (affectsGutter) {
+          this.computeLayout();
+          this.rebuildScales();
+          this.emit(['layout', 'viewport']);
+        }
         this.scheduleRender();
       }
     }
@@ -1139,8 +1184,17 @@ export class ChartEngine {
     }
     if (s.type === 'scatter') {
       const cfg = s.config as ScatterSeriesConfig;
-      // Per-point colors, stroked markers, dynamic itemStylers, and data labels stay on Canvas 2D
-      if (s.pointColors || cfg.strokeColor || cfg.itemStyler || cfg.dataLabels) return false;
+      // Per-point colors/shapes, boundary outlier clamping, stroked markers, dynamic itemStylers, and data labels stay on Canvas 2D
+      if (
+        s.pointColors ||
+        s.pointShapes ||
+        resolveClampOutliersConfig(cfg.clampOutliers) ||
+        cfg.strokeColor ||
+        cfg.itemStyler ||
+        cfg.dataLabels
+      ) {
+        return false;
+      }
       return true;
     }
     return false;
@@ -1196,7 +1250,43 @@ export class ChartEngine {
     const anns = this.getRawAnnotations();
     for (let i = 0; i < anns.length; i++) {
       const ann = anns[i];
-      if ((ann.type !== 'line' && ann.type !== 'band') || !ann.includeInDomain) continue;
+      if (!this.isDomainAnnotation(ann)) continue;
+      if (ann.type === 'box') {
+        if (ann.xMin !== undefined) {
+          const v = resolveScaleValue(ann.xMin, this.xScale, this.dataset.categories);
+          if (Number.isFinite(v)) {
+            if (v < dMinX) dMinX = v;
+            if (v > dMaxX) dMaxX = v;
+          }
+        }
+        if (ann.xMax !== undefined) {
+          const v = resolveScaleValue(ann.xMax, this.xScale, this.dataset.categories);
+          if (Number.isFinite(v)) {
+            if (v < dMinX) dMinX = v;
+            if (v > dMaxX) dMaxX = v;
+          }
+        }
+        if (ann.yMin !== undefined && Number.isFinite(ann.yMin)) {
+          if (ann.yAxisId === 'right') {
+            if (ann.yMin < dMinYR) dMinYR = ann.yMin;
+            if (ann.yMin > dMaxYR) dMaxYR = ann.yMin;
+          } else {
+            if (ann.yMin < dMinY) dMinY = ann.yMin;
+            if (ann.yMin > dMaxY) dMaxY = ann.yMin;
+          }
+        }
+        if (ann.yMax !== undefined && Number.isFinite(ann.yMax)) {
+          if (ann.yAxisId === 'right') {
+            if (ann.yMax < dMinYR) dMinYR = ann.yMax;
+            if (ann.yMax > dMaxYR) dMaxYR = ann.yMax;
+          } else {
+            if (ann.yMax < dMinY) dMinY = ann.yMax;
+            if (ann.yMax > dMaxY) dMaxY = ann.yMax;
+          }
+        }
+        continue;
+      }
+      if (ann.type !== 'line' && ann.type !== 'band') continue;
       const expandVal = (raw: number | string | Date) => {
         const scale =
           ann.axis === 'x'
@@ -1335,7 +1425,23 @@ export class ChartEngine {
       autoLeft = Math.min(180, Math.max(autoLeft, estimatedTickW + (yAxis?.label ? 24 : 4)));
     }
 
+    const rawAnns = this.getRawAnnotations();
+    let hasOutsideXLabel = false;
+    let maxOutsideYChars = 0;
+    for (let i = 0; i < rawAnns.length; i++) {
+      const a = rawAnns[i];
+      if (a.type === 'line' && a.labelPlacement === 'outside' && a.label && a.showLabel !== false) {
+        if (a.axis === 'x') {
+          hasOutsideXLabel = true;
+        } else {
+          if (a.label.length > maxOutsideYChars) maxOutsideYChars = a.label.length;
+        }
+      }
+    }
+    const hasOutsideYLabel = maxOutsideYChars > 0;
+
     const hasEndLabels =
+      hasOutsideYLabel ||
       this.dataset.series.some((s) => {
         if (!s.visible || (s.type !== 'line' && s.type !== 'area')) return false;
         const dl = s.config.dataLabels;
@@ -1344,14 +1450,19 @@ export class ChartEngine {
         if (typeof dl === 'object' && dl.position === 'end') return true;
         if (dl === true && s.pointCount > 24) return true;
         return false;
-      }) || this.getEffectivePlugins().some((pl) => pl.hasEndLabel === true);
+      }) ||
+      this.getEffectivePlugins().some((pl) => pl.hasEndLabel === true);
+
+    const autoRightForLabels =
+      maxOutsideYChars > 0 ? Math.min(124, Math.max(78, Math.ceil(maxOutsideYChars * 6.8) + 26)) : 78;
 
     const padLeft = p?.left ?? autoLeft;
     const padRight =
       p?.right ??
-      (this.dataset.hasRightAxis ? (yAxisRight?.label ? 68 : 54) : hasEndLabels ? 78 : 20);
+      (this.dataset.hasRightAxis ? (yAxisRight?.label ? 68 : 54) : hasEndLabels ? autoRightForLabels : 20);
     const titleH = includeTitleHeader ? this.getCanvasTitleHeight() : 0;
-    const padTop = (p?.top ?? DEFAULT_PADDING.top) + titleH;
+    const extraTop = hasOutsideXLabel ? 16 : 0;
+    const padTop = (p?.top ?? DEFAULT_PADDING.top) + titleH + extraTop;
     const padBottom = p?.bottom ?? (xAxis?.visible === false ? 14 : xAxis?.label ? 52 : 36);
 
     return {
@@ -2449,34 +2560,110 @@ export class ChartEngine {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      const targetIsButton =
+        typeof HTMLButtonElement !== 'undefined' && e.target instanceof HTMLButtonElement;
+
       if (e.key === 'Escape') {
+        this.keyboardFocus = null;
         if (this.hover.pinned) this.unpinTooltip();
+        else if (this.hover.active) this.clearHover();
         if (this.selection.points.length > 0 || this.selection.brushRange) this.clearSelection();
         return;
       }
+
       const zcfg = this.getZoomConfig();
-      if (!zcfg.enabled) return;
-      if (e.key === '+' || e.key === '=') {
+      const kbPointNav = this.getA11yConfig().keyboardNavigation;
+
+      if (zcfg.enabled && (e.key === '+' || e.key === '=')) {
         e.preventDefault();
         this.zoomIn();
-      } else if (e.key === '-' || e.key === '_') {
+        return;
+      }
+      if (zcfg.enabled && (e.key === '-' || e.key === '_')) {
         e.preventDefault();
         this.zoomOut();
-      } else if (e.key === '0') {
+        return;
+      }
+      if (zcfg.enabled && e.key === '0') {
         e.preventDefault();
         this.resetZoom();
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        this.panByPixels(this.plot.width * 0.12, 0, true);
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        this.panByPixels(-this.plot.width * 0.12, 0, true);
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        this.panByPixels(0, this.plot.height * 0.12, true);
-      } else if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        this.panByPixels(0, -this.plot.height * 0.12, true);
+        return;
+      }
+
+      // Shift+Arrow pans the viewport (or plain Arrows pan when keyboard point nav is disabled)
+      if (zcfg.enabled && (e.shiftKey || !kbPointNav)) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          this.panByPixels(this.plot.width * 0.12, 0, true);
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          this.panByPixels(-this.plot.width * 0.12, 0, true);
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          this.panByPixels(0, this.plot.height * 0.12, true);
+          return;
+        }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          this.panByPixels(0, -this.plot.height * 0.12, true);
+          return;
+        }
+      }
+
+      // Built-in WAI-ARIA keyboard point navigation
+      if (kbPointNav) {
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          this.stepKeyboardFocus(1, 0);
+          return;
+        }
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          this.stepKeyboardFocus(-1, 0);
+          return;
+        }
+        if (e.key === 'PageDown') {
+          e.preventDefault();
+          this.stepKeyboardFocus(0, 1);
+          return;
+        }
+        if (e.key === 'PageUp') {
+          e.preventDefault();
+          this.stepKeyboardFocus(0, -1);
+          return;
+        }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          const visSeriesCount = this.getNavigableSeries().length;
+          this.stepKeyboardFocus(visSeriesCount > 1 ? 0 : 1, visSeriesCount > 1 ? 1 : 0);
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          const visSeriesCount = this.getNavigableSeries().length;
+          this.stepKeyboardFocus(visSeriesCount > 1 ? 0 : -1, visSeriesCount > 1 ? -1 : 0);
+          return;
+        }
+        if (e.key === 'Home') {
+          e.preventDefault();
+          this.focusEdgePoint('first');
+          return;
+        }
+        if (e.key === 'End') {
+          e.preventDefault();
+          this.focusEdgePoint('last');
+          return;
+        }
+        if (!targetIsButton && (e.key === 'Enter' || e.key === ' ')) {
+          if (this.hover.active && this.hover.nearest) {
+            e.preventDefault();
+            this.activateFocusedPoint(e.shiftKey);
+          }
+        }
       }
     };
 
@@ -2546,6 +2733,367 @@ export class ChartEngine {
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('keydown', onKeyDown);
     };
+  }
+
+  // ============================================================================
+  // Keyboard Accessibility & Screen-Reader Point Navigation
+  // ============================================================================
+
+  getA11yConfig(): {
+    enabled: boolean;
+    keyboardNavigation: boolean;
+    tabThroughPoints: boolean;
+    maxFocusablePoints: number;
+    pointLabel?: A11yConfig['pointLabel'];
+  } {
+    const raw = this.config.a11y;
+    if (raw === false) {
+      return {
+        enabled: false,
+        keyboardNavigation: false,
+        tabThroughPoints: false,
+        maxFocusablePoints: 0,
+      };
+    }
+    if (!raw || raw === true) {
+      return {
+        enabled: true,
+        keyboardNavigation: true,
+        tabThroughPoints: false,
+        maxFocusablePoints: 200,
+      };
+    }
+    const enabled = raw.enabled !== false;
+    return {
+      enabled,
+      keyboardNavigation: enabled && raw.keyboardNavigation !== false,
+      tabThroughPoints: enabled && raw.tabThroughPoints === true,
+      maxFocusablePoints: Math.max(1, raw.maxFocusablePoints ?? 200),
+      pointLabel: raw.pointLabel,
+    };
+  }
+
+  private getNavigableSeries(): CompiledSeries[] {
+    this.flushPendingCompile(true);
+    const out: CompiledSeries[] = [];
+    for (let i = 0; i < this.dataset.series.length; i++) {
+      const s = this.dataset.series[i];
+      if (!s.visible) continue;
+      const count =
+        s.type === 'histogram'
+          ? s.bins?.length ?? 0
+          : s.type === 'boxplot'
+          ? s.boxes?.length ?? 0
+          : s.pointCount;
+      if (count > 0) out.push(s);
+    }
+    return out;
+  }
+
+  private buildHoverItemForPoint(s: CompiledSeries, pIdx: number): HoverItem | null {
+    const ys = s.yAxisId === 'right' && this.yRightScale ? this.yRightScale : this.yScale;
+    if (s.type === 'histogram') {
+      const bin = s.bins?.[pIdx];
+      if (!bin) return null;
+      const midX = (bin.x0 + bin.x1) * 0.5;
+      const px = this.xScale.forward(midX);
+      const py = ys.forward(bin.value);
+      return {
+        seriesId: s.id,
+        seriesName: s.name,
+        seriesType: s.type,
+        color: s.color,
+        index: pIdx,
+        x: midX,
+        y: bin.value,
+        xLabel: `[${this.xScale.format(bin.x0)}, ${this.xScale.format(bin.x1)})`,
+        pixelX: px,
+        pixelY: py,
+        distance: 0,
+        bin,
+        meta: bin.meta,
+      };
+    }
+    if (s.type === 'boxplot') {
+      const box = s.boxes?.[pIdx];
+      if (!box) return null;
+      const px = this.dataset.isHorizontal ? this.xScale.forward(box.median) : this.xScale.forward(box.x);
+      const py = this.dataset.isHorizontal ? ys.forward(box.x) : ys.forward(box.median);
+      return {
+        seriesId: s.id,
+        seriesName: s.name,
+        seriesType: s.type,
+        color: s.color,
+        index: pIdx,
+        x: box.x,
+        y: box.median,
+        xLabel: box.category ?? this.xScale.format(box.x),
+        pixelX: px,
+        pixelY: py,
+        distance: 0,
+        box,
+      };
+    }
+
+    if (pIdx < 0 || pIdx >= s.pointCount) return null;
+    const x = s.xs[pIdx];
+    const y = s.ys[pIdx];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+
+    const rawPx = this.dataset.isHorizontal ? this.xScale.forward(y) : this.xScale.forward(x);
+    const rawPy = this.dataset.isHorizontal ? ys.forward(x) : ys.forward(y);
+    let px = rawPx;
+    let py = rawPy;
+    let clamped = false;
+    let color = s.pointColors?.[pIdx] ?? s.color;
+    let shape: ScatterShape | undefined;
+
+    if (s.type === 'scatter') {
+      const scCfg = s.config as ScatterSeriesConfig;
+      const clampCfg = resolveClampOutliersConfig(scCfg.clampOutliers);
+      const proj = projectScatterPoint(rawPx, rawPy, this.plot, clampCfg);
+      px = proj.px;
+      py = proj.py;
+      clamped = proj.clamped;
+      const styled = scCfg.itemStyler
+        ? scCfg.itemStyler({
+            x,
+            y,
+            value: y,
+            index: pIdx,
+            seriesId: s.id,
+            seriesName: s.name,
+            defaultColor: color,
+            meta: s.metas?.[pIdx],
+          })
+        : undefined;
+      shape = clamped
+        ? styled?.shape ?? clampCfg!.shape
+        : styled?.shape ?? s.pointShapes?.[pIdx] ?? scCfg.shape ?? 'circle';
+      color = styled?.color ?? (clamped && clampCfg!.color ? clampCfg!.color : color);
+    } else if (s.type === 'line' || s.type === 'area') {
+      const laCfg = s.config as LineSeriesConfig | AreaSeriesConfig;
+      shape = s.pointShapes?.[pIdx] ?? laCfg.pointShape;
+    }
+
+    const cat =
+      this.dataset.categories.length > 0 && x >= 0 && x < this.dataset.categories.length
+        ? this.dataset.categories[Math.round(x)]
+        : undefined;
+
+    return {
+      seriesId: s.id,
+      seriesName: s.name,
+      seriesType: s.type,
+      color,
+      shape,
+      clamped: clamped || undefined,
+      index: pIdx,
+      x,
+      y,
+      xLabel: cat ?? this.xScale.format(x),
+      pixelX: px,
+      pixelY: py,
+      distance: 0,
+      meta: s.metas?.[pIdx],
+    };
+  }
+
+  private getOrderedNavIndices(s: CompiledSeries): number[] {
+    if (s.type === 'histogram') {
+      const len = s.bins?.length ?? 0;
+      const out: number[] = [];
+      for (let i = 0; i < len; i++) out.push(i);
+      return out;
+    }
+    if (s.type === 'boxplot') {
+      const len = s.boxes?.length ?? 0;
+      const out: number[] = [];
+      for (let i = 0; i < len; i++) out.push(i);
+      return out;
+    }
+
+    const n = s.pointCount;
+    const finite: number[] = [];
+    for (let i = 0; i < n; i++) {
+      if (Number.isFinite(s.xs[i]) && Number.isFinite(s.ys[i])) finite.push(i);
+    }
+    if (s.isMonotonicX || finite.length > 2000) return finite;
+
+    // Sort spatially left-to-right (then top-to-bottom) so ArrowRight / Tab feels spatially natural
+    const ys = s.yAxisId === 'right' && this.yRightScale ? this.yRightScale : this.yScale;
+    const clampCfg =
+      s.type === 'scatter' ? resolveClampOutliersConfig((s.config as ScatterSeriesConfig).clampOutliers) : null;
+    const coords = new Map<number, [number, number]>();
+    for (let k = 0; k < finite.length; k++) {
+      const i = finite[k];
+      const rx = this.dataset.isHorizontal ? this.xScale.forward(s.ys[i]) : this.xScale.forward(s.xs[i]);
+      const ry = this.dataset.isHorizontal ? ys.forward(s.xs[i]) : ys.forward(s.ys[i]);
+      const proj = clampCfg ? projectScatterPoint(rx, ry, this.plot, clampCfg) : { px: rx, py: ry };
+      coords.set(i, [proj.px, proj.py]);
+    }
+    finite.sort((a, b) => {
+      const ca = coords.get(a)!;
+      const cb = coords.get(b)!;
+      return Math.abs(ca[0] - cb[0]) > 0.5 ? ca[0] - cb[0] : ca[1] - cb[1];
+    });
+    return finite;
+  }
+
+  /** Programmatically focus/hover a specific data point (used by keyboard navigation & a11y DOM buttons). */
+  focusPoint(seriesId: string, pointIndex: number): HoverItem | null {
+    this.flushPendingCompile(true);
+    const s = this.dataset.series.find((ser) => ser.id === seriesId && ser.visible);
+    if (!s) return null;
+    const item = this.buildHoverItemForPoint(s, pointIndex);
+    if (!item) return null;
+
+    this.keyboardFocus = { seriesId, index: pointIndex };
+    this.hover = {
+      active: true,
+      pointer: { x: item.pixelX, y: item.pixelY },
+      dataCoords: { x: item.x, y: item.y },
+      nearest: item,
+      items: [item],
+      totalMatched: 1,
+      pinned: false,
+    };
+    this.dirtyOverlay = true;
+    this.emit(['hover']);
+    this.config.onHoverChange?.(this.hover);
+    this.scheduleRender();
+    return item;
+  }
+
+  /** Step roving keyboard focus by `deltaPoint` within the active series or `deltaSeries` across visible series. */
+  stepKeyboardFocus(deltaPoint: number, deltaSeries = 0): HoverItem | null {
+    const navSeries = this.getNavigableSeries();
+    if (navSeries.length === 0) return null;
+
+    let sIdx = this.keyboardFocus
+      ? navSeries.findIndex((s) => s.id === this.keyboardFocus!.seriesId)
+      : -1;
+    const prevX = this.hover.nearest?.x;
+
+    if (sIdx === -1) {
+      sIdx = deltaSeries < 0 ? navSeries.length - 1 : 0;
+    } else if (deltaSeries !== 0) {
+      sIdx = (sIdx + deltaSeries + navSeries.length) % navSeries.length;
+    }
+
+    const s = navSeries[sIdx];
+    const order = this.getOrderedNavIndices(s);
+    if (order.length === 0) return null;
+
+    if (deltaSeries !== 0 || !this.keyboardFocus || this.keyboardFocus.seriesId !== s.id) {
+      let targetIdx = order[0];
+      if (deltaPoint < 0 && deltaSeries === 0) {
+        targetIdx = order[order.length - 1];
+      } else if (prevX !== undefined && Number.isFinite(prevX) && s.pointCount > 0) {
+        // When jumping between series, land on the point closest to the previous X value
+        let bestDiff = Infinity;
+        for (let k = 0; k < order.length; k++) {
+          const idx = order[k];
+          const diff = Math.abs(s.xs[idx] - prevX);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            targetIdx = idx;
+          }
+        }
+      }
+      return this.focusPoint(s.id, targetIdx);
+    }
+
+    const curPos = order.indexOf(this.keyboardFocus.index);
+    const nextPos =
+      curPos === -1
+        ? deltaPoint >= 0
+          ? 0
+          : order.length - 1
+        : (curPos + deltaPoint + order.length) % order.length;
+    return this.focusPoint(s.id, order[nextPos]);
+  }
+
+  /** Jump keyboard focus to the first or last point in the active (or first visible) series. */
+  focusEdgePoint(edge: 'first' | 'last'): HoverItem | null {
+    const navSeries = this.getNavigableSeries();
+    if (navSeries.length === 0) return null;
+    const s =
+      (this.keyboardFocus && navSeries.find((ser) => ser.id === this.keyboardFocus!.seriesId)) ||
+      navSeries[0];
+    const order = this.getOrderedNavIndices(s);
+    if (order.length === 0) return null;
+    return this.focusPoint(s.id, edge === 'first' ? order[0] : order[order.length - 1]);
+  }
+
+  /** Select the currently keyboard-focused/hovered point and emit `onPlotClick`. */
+  activateFocusedPoint(shiftKey = false): void {
+    const item = this.hover.nearest;
+    if (!item) return;
+    this.selectPoint(
+      {
+        seriesId: item.seriesId,
+        index: item.index,
+        x: item.x,
+        y: item.y,
+        meta: item.meta,
+      },
+      shiftKey
+    );
+    if (this.clickListeners.size > 0) {
+      const evt: PlotClickEvent = {
+        pointer: { x: item.pixelX, y: item.pixelY },
+        dataCoords: { x: item.x, y: item.y },
+        nearest: item,
+        items: this.hover.items,
+        shiftKey,
+        altKey: false,
+      };
+      for (const fn of this.clickListeners) fn(evt);
+    }
+  }
+
+  /** Returns up to `maxPoints` focusable points in reading order for optional DOM Tab-navigation (`a11y.tabThroughPoints`). */
+  getA11yPoints(maxPoints?: number): HoverItem[] {
+    this.flushPendingCompile(true);
+    const limit = Math.max(1, maxPoints ?? this.getA11yConfig().maxFocusablePoints);
+    const navSeries = this.getNavigableSeries();
+    const out: HoverItem[] = [];
+    const minX = this.plot.x - 4;
+    const maxX = this.plot.x + this.plot.width + 4;
+    const minY = this.plot.y - 4;
+    const maxY = this.plot.y + this.plot.height + 4;
+
+    for (let si = 0; si < navSeries.length && out.length < limit; si++) {
+      const s = navSeries[si];
+      const order = this.getOrderedNavIndices(s);
+      for (let k = 0; k < order.length && out.length < limit; k++) {
+        const item = this.buildHoverItemForPoint(s, order[k]);
+        if (!item) continue;
+        if (item.pixelX < minX || item.pixelX > maxX || item.pixelY < minY || item.pixelY > maxY) {
+          continue;
+        }
+        out.push(item);
+      }
+    }
+    return out;
+  }
+
+  /** Formats a screen-reader label for a hovered or focused datum. */
+  formatA11yPointLabel(item: HoverItem): string {
+    const s = this.dataset.series.find((ser) => ser.id === item.seriesId);
+    const ys = s?.yAxisId === 'right' && this.yRightScale ? this.yRightScale : this.yScale;
+    const a11y = this.getA11yConfig();
+    if (a11y.pointLabel) {
+      return a11y.pointLabel(item, {
+        formatX: (v: number) => this.xScale.format(v),
+        formatY: (v: number) => ys.format(v),
+      });
+    }
+    const yStr = s?.config.valueFormatter ? s.config.valueFormatter(item.y, item) : ys.format(item.y);
+    const xStr = item.xLabel ?? this.xScale.format(item.x);
+    const clampedTag = item.clamped ? ' (clamped off-scale)' : '';
+    return `${item.seriesName}, ${xStr}, ${yStr}${clampedTag}`;
   }
 
   // ============================================================================
@@ -2850,12 +3398,16 @@ export class ChartEngine {
   // Annotations CRUD
   // ============================================================================
 
-  private finishAnnotationMutation(affectsDomain: boolean): void {
+  private finishAnnotationMutation(affectsDomain: boolean, affectsGutter = false): void {
     this.dirtyBase = true;
     this.dirtyData = true;
     this.emit(['annotations']);
     if (affectsDomain) {
       this.recompileAndRender(false);
+    } else if (affectsGutter) {
+      this.computeLayout();
+      this.rebuildScales();
+      this.emit(['layout', 'viewport']);
     }
     this.pushHistorySnapshot();
     this.emit(['state']);
@@ -2867,39 +3419,45 @@ export class ChartEngine {
   }
 
   addAnnotation(annotation: AnnotationConfig): void {
-    const affectsDomain = (annotation.type === 'line' || annotation.type === 'band') && Boolean(annotation.includeInDomain);
+    const affectsDomain = this.isDomainAnnotation(annotation);
+    const affectsGutter = this.isOutsideGutterAnnotation(annotation);
     this.imperativeAnnotations = [...this.imperativeAnnotations, annotation];
-    this.finishAnnotationMutation(affectsDomain);
+    this.finishAnnotationMutation(affectsDomain, affectsGutter);
   }
 
   updateAnnotation(id: string, patch: Partial<AnnotationConfig>): void {
     const had = this.hasDomainAnnotations(this.imperativeAnnotations);
+    const hadGutter = this.hasOutsideGutterAnnotations(this.imperativeAnnotations);
     this.imperativeAnnotations = this.imperativeAnnotations.map((a) =>
       a.id === id ? ({ ...a, ...patch } as AnnotationConfig) : a
     );
     const has = this.hasDomainAnnotations(this.imperativeAnnotations);
-    this.finishAnnotationMutation(had || has);
+    const hasGutter = this.hasOutsideGutterAnnotations(this.imperativeAnnotations);
+    this.finishAnnotationMutation(had || has, hadGutter || hasGutter);
   }
 
   removeAnnotation(id: string): void {
     const prev = this.imperativeAnnotations.find((a) => a.id === id);
-    const affectsDomain =
-      prev !== undefined && (prev.type === 'line' || prev.type === 'band') && Boolean(prev.includeInDomain);
+    const affectsDomain = this.isDomainAnnotation(prev);
+    const affectsGutter = this.isOutsideGutterAnnotation(prev);
     this.imperativeAnnotations = this.imperativeAnnotations.filter((a) => a.id !== id);
-    this.finishAnnotationMutation(affectsDomain);
+    this.finishAnnotationMutation(affectsDomain, affectsGutter);
   }
 
   setAnnotations(annotations: readonly AnnotationConfig[]): void {
     const had = this.hasDomainAnnotations(this.imperativeAnnotations);
+    const hadGutter = this.hasOutsideGutterAnnotations(this.imperativeAnnotations);
     this.imperativeAnnotations = [...annotations];
     const has = this.hasDomainAnnotations(this.imperativeAnnotations);
-    this.finishAnnotationMutation(had || has);
+    const hasGutter = this.hasOutsideGutterAnnotations(this.imperativeAnnotations);
+    this.finishAnnotationMutation(had || has, hadGutter || hasGutter);
   }
 
   clearAnnotations(): void {
     const had = this.hasDomainAnnotations(this.imperativeAnnotations);
+    const hadGutter = this.hasOutsideGutterAnnotations(this.imperativeAnnotations);
     this.imperativeAnnotations = [];
-    this.finishAnnotationMutation(had);
+    this.finishAnnotationMutation(had, hadGutter);
   }
 
   // ============================================================================

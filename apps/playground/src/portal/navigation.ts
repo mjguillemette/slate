@@ -137,9 +137,10 @@ export const DOC_PAGES: readonly PageMeta[] = [
     title: 'Scatter & Bubble Charts',
     shortTitle: 'Scatter & Bubble',
     description:
-      'Five geometric marker shapes, continuous bubble size mapping, conditional itemStyler coloring, and CSR 2D spatial hit-testing.',
-    keywords: ['scatter', 'bubble', 'ScatterSeries', 'shape', 'circle', 'square', 'triangle', 'diamond', 'cross', 'sizeRange', 'itemStyler', 'spatial'],
+      'Five geometric marker shapes with per-point shape overrides, dynamic boundary outlier clamping, 2D quadrant annotations, bubble sizing, and CSR 2D spatial hit-testing.',
+    keywords: ['scatter', 'bubble', 'ScatterSeries', 'shape', 'circle', 'square', 'triangle', 'diamond', 'cross', 'sizeRange', 'itemStyler', 'spatial', 'clampOutliers', 'ReferenceBox', 'quadrant', 'spc', 'ppk', 'a11y', 'aspectRatio'],
     headings: [
+      { id: 'scatter-quadrant', label: 'Process Performance Quadrant SPC' },
       { id: 'scatter-cohorts', label: 'Multi-Shape Bubble Clusters' },
       { id: 'scatter-styler', label: 'Conditional itemStyler & Data Labels' },
       { id: 'scatter-api', label: 'ScatterSeries API Reference' },

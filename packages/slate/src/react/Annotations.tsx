@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef } from 'react';
 import type {
   PointAnnotationConfig,
   ReferenceBandAnnotation,
+  ReferenceBoxAnnotation,
   ReferenceLineAnnotation,
   TextAnnotationConfig,
   XValue,
@@ -21,7 +22,15 @@ function shallowEqualObj(a: Record<string, unknown> | null, b: Record<string, un
   return true;
 }
 
-function useRegisterAnnotation(id: string, ann: ReferenceLineAnnotation | ReferenceBandAnnotation | PointAnnotationConfig | TextAnnotationConfig) {
+function useRegisterAnnotation(
+  id: string,
+  ann:
+    | ReferenceLineAnnotation
+    | ReferenceBandAnnotation
+    | ReferenceBoxAnnotation
+    | PointAnnotationConfig
+    | TextAnnotationConfig
+) {
   const engine = useChartEngine();
   const prevRef = useRef<Record<string, unknown> | null>(null);
   useEffect(() => {
@@ -52,6 +61,19 @@ export function ReferenceBand(props: ReferenceBandProps) {
   const fallbackId = useId();
   const id = props.id ?? fallbackId;
   useRegisterAnnotation(id, { ...props, id, type: 'band' });
+  return null;
+}
+
+export type ReferenceBoxProps = Omit<ReferenceBoxAnnotation, 'type' | 'id'> & { id?: string };
+/**
+ * 2D quadrant or rectangular zone annotation (`[xMin, xMax] × [yMin, yMax]`).
+ * Renders strictly BEHIND gridlines so opaque pastel fills (`opacity={1}`) keep gridlines sharp,
+ * while corner labels render crisp on top with automatic collision reservation.
+ */
+export function ReferenceBox(props: ReferenceBoxProps) {
+  const fallbackId = useId();
+  const id = props.id ?? fallbackId;
+  useRegisterAnnotation(id, { ...props, id, type: 'box' });
   return null;
 }
 

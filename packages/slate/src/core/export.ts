@@ -3,8 +3,10 @@ import { formatNumericValue, generateIntervalTicks, type Scale, type SymLogScale
 import { decimateM4, sliceVisibleRange } from './math/stats.js';
 import {
   crispLineWidth,
+  projectScatterPoint,
   renderBackgroundLayer,
   renderCanvasDataAndAxesLayer,
+  resolveClampOutliersConfig,
   resolveScaleValue,
   snapPixel,
   snapStroke,
@@ -26,6 +28,7 @@ import type {
   LineSeriesConfig,
   PlotRect,
   ScatterSeriesConfig,
+  ScatterShape,
 } from './types.js';
 
 let svgClipCounter = 0;
@@ -471,41 +474,105 @@ export function exportChartSVG(
     );
   }
 
-  // Reference bands behind grid
+  // Reference bands & 2D ReferenceBoxes behind gridlines
+  const svgBoxLabels: string[] = [];
   parts.push(`<g clip-path="url(#${clipId})">`);
   for (const ann of annotations) {
-    if (ann.type !== 'band') continue;
-    const fill = ann.color ?? theme.palette[0];
-    const op = ann.opacity ?? 0.14;
-    const borderAttr = ann.borderColor
-      ? ` stroke="${escapeXml(ann.borderColor)}" stroke-width="${ann.borderWidth ?? 1}"`
-      : '';
-    if (ann.axis === 'x') {
-      const a = xScale.forward(resolveScaleValue(ann.from, xScale, categories));
-      const b = xScale.forward(resolveScaleValue(ann.to, xScale, categories));
-      if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
-      const x0 = Math.min(a, b);
-      parts.push(
-        `<rect x="${x0.toFixed(1)}" y="${plot.y}" width="${Math.abs(b - a).toFixed(1)}" height="${plot.height}" fill="${escapeXml(fill)}" fill-opacity="${op}"${borderAttr} shape-rendering="crispEdges" />`
-      );
-      if (ann.label && ann.showLabel !== false) {
+    if (ann.type === 'band') {
+      const fill = ann.color ?? theme.palette[0];
+      const op = ann.opacity ?? 0.14;
+      const borderAttr = ann.borderColor
+        ? ` stroke="${escapeXml(ann.borderColor)}" stroke-width="${ann.borderWidth ?? 1}"`
+        : '';
+      if (ann.axis === 'x') {
+        const a = xScale.forward(resolveScaleValue(ann.from, xScale, categories));
+        const b = xScale.forward(resolveScaleValue(ann.to, xScale, categories));
+        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+        const x0 = Math.min(a, b);
         parts.push(
-          `<text x="${Math.max(plot.x + 6, x0 + 6).toFixed(1)}" y="${(plot.y + 15).toFixed(1)}" fill="${escapeXml(theme.text)}" stroke="${escapeXml(theme.plotBackground)}" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke" font-size="${theme.fontSize}" font-weight="600">${escapeXml(ann.label)}</text>`
+          `<rect x="${x0.toFixed(1)}" y="${plot.y}" width="${Math.abs(b - a).toFixed(1)}" height="${plot.height}" fill="${escapeXml(fill)}" fill-opacity="${op}"${borderAttr} shape-rendering="crispEdges" />`
         );
+        if (ann.label && ann.showLabel !== false) {
+          svgBoxLabels.push(
+            `<text x="${Math.max(plot.x + 6, x0 + 6).toFixed(1)}" y="${(plot.y + 15).toFixed(1)}" fill="${escapeXml(theme.text)}" stroke="${escapeXml(theme.plotBackground)}" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke" font-size="${theme.fontSize}" font-weight="600">${escapeXml(ann.label)}</text>`
+          );
+        }
+      } else {
+        const ys = ann.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
+        const a = ys.forward(resolveScaleValue(ann.from, ys, categories));
+        const b = ys.forward(resolveScaleValue(ann.to, ys, categories));
+        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+        const y0 = Math.min(a, b);
+        parts.push(
+          `<rect x="${plot.x}" y="${y0.toFixed(1)}" width="${plot.width}" height="${Math.abs(b - a).toFixed(1)}" fill="${escapeXml(fill)}" fill-opacity="${op}"${borderAttr} shape-rendering="crispEdges" />`
+        );
+        if (ann.label && ann.showLabel !== false) {
+          svgBoxLabels.push(
+            `<text x="${(plot.x + plot.width - 6).toFixed(1)}" y="${Math.max(plot.y + 14, y0 + 14).toFixed(1)}" fill="${escapeXml(theme.text)}" stroke="${escapeXml(theme.plotBackground)}" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke" font-size="${theme.fontSize}" font-weight="600" text-anchor="end">${escapeXml(ann.label)}</text>`
+          );
+        }
       }
-    } else {
+    } else if (ann.type === 'box') {
       const ys = ann.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
-      const a = ys.forward(resolveScaleValue(ann.from, ys, categories));
-      const b = ys.forward(resolveScaleValue(ann.to, ys, categories));
-      if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
-      const y0 = Math.min(a, b);
+      const yAxisCfg = ann.yAxisId === 'right' ? yAxisRight : yAxis;
+      const xLowEdge = xAxis?.invert ? plot.x + plot.width : plot.x;
+      const xHighEdge = xAxis?.invert ? plot.x : plot.x + plot.width;
+      const yLowEdge = yAxisCfg?.invert ? plot.y : plot.y + plot.height;
+      const yHighEdge = yAxisCfg?.invert ? plot.y + plot.height : plot.y;
+
+      const xa =
+        ann.xMin !== undefined
+          ? xScale.forward(resolveScaleValue(ann.xMin, xScale, categories))
+          : xLowEdge;
+      const xb =
+        ann.xMax !== undefined
+          ? xScale.forward(resolveScaleValue(ann.xMax, xScale, categories))
+          : xHighEdge;
+      const ya = ann.yMin !== undefined ? ys.forward(ann.yMin) : yLowEdge;
+      const yb = ann.yMax !== undefined ? ys.forward(ann.yMax) : yHighEdge;
+      if (!Number.isFinite(xa) || !Number.isFinite(xb) || !Number.isFinite(ya) || !Number.isFinite(yb)) {
+        continue;
+      }
+      const x0 = Math.max(plot.x, Math.min(xa, xb));
+      const x1 = Math.min(plot.x + plot.width, Math.max(xa, xb));
+      const y0 = Math.max(plot.y, Math.min(ya, yb));
+      const y1 = Math.min(plot.y + plot.height, Math.max(ya, yb));
+      if (x1 <= x0 || y1 <= y0) continue;
+
+      const fill = ann.color ?? theme.palette[0];
+      const op = ann.opacity ?? 0.14;
+      const dashAttr =
+        ann.borderDash && ann.borderDash.length > 0 ? ` stroke-dasharray="${ann.borderDash.join(' ')}"` : '';
+      const borderAttr = ann.borderColor
+        ? ` stroke="${escapeXml(ann.borderColor)}" stroke-width="${ann.borderWidth ?? 1}"${dashAttr}`
+        : '';
       parts.push(
-        `<rect x="${plot.x}" y="${y0.toFixed(1)}" width="${plot.width}" height="${Math.abs(b - a).toFixed(1)}" fill="${escapeXml(fill)}" fill-opacity="${op}"${borderAttr} shape-rendering="crispEdges" />`
+        `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${(x1 - x0).toFixed(1)}" height="${(y1 - y0).toFixed(1)}" fill="${escapeXml(fill)}" fill-opacity="${op}"${borderAttr} shape-rendering="crispEdges" />`
       );
-      if (ann.label && ann.showLabel !== false) {
-        parts.push(
-          `<text x="${(plot.x + plot.width - 6).toFixed(1)}" y="${Math.max(plot.y + 14, y0 + 14).toFixed(1)}" fill="${escapeXml(theme.text)}" stroke="${escapeXml(theme.plotBackground)}" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke" font-size="${theme.fontSize}" font-weight="600" text-anchor="end">${escapeXml(ann.label)}</text>`
-        );
+      if ((ann.label || ann.sublabel) && ann.showLabel !== false && x1 - x0 >= 28 && y1 - y0 >= 18) {
+        const pos = ann.labelAlign ?? 'top-left';
+        const pad = 8;
+        const anchor = pos.endsWith('right') ? 'end' : pos === 'center' ? 'middle' : 'start';
+        const lx = pos.endsWith('right') ? x1 - pad : pos === 'center' ? (x0 + x1) * 0.5 : x0 + pad;
+        const ink = ann.labelColor ?? theme.text;
+        const halo = ann.color ?? theme.plotBackground;
+        const subFs = Math.max(9.5, theme.fontSize - 1);
+        const ly = pos.startsWith('bottom')
+          ? y1 - pad - (ann.sublabel ? subFs + 3 : 0)
+          : pos === 'center'
+          ? (y0 + y1) * 0.5
+          : y0 + pad + theme.fontSize;
+        if (ann.label) {
+          svgBoxLabels.push(
+            `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" fill="${escapeXml(ink)}" stroke="${escapeXml(halo)}" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke" font-size="${theme.fontSize}" font-weight="600" text-anchor="${anchor}">${escapeXml(ann.label)}</text>`
+          );
+        }
+        if (ann.sublabel) {
+          const subY = pos.startsWith('bottom') ? y1 - pad : ly + subFs + 3;
+          svgBoxLabels.push(
+            `<text x="${lx.toFixed(1)}" y="${subY.toFixed(1)}" fill="${escapeXml(ink)}" fill-opacity="0.82" stroke="${escapeXml(halo)}" stroke-width="2.2" stroke-linejoin="round" paint-order="stroke" font-size="${subFs}" text-anchor="${anchor}">${escapeXml(ann.sublabel)}</text>`
+          );
+        }
       }
     }
   }
@@ -794,20 +861,24 @@ export function exportChartSVG(
         for (let k = 0; k < indices.length; k++) {
           const i = indices[k];
           if (!Number.isFinite(s.xs[i]) || !Number.isFinite(s.ys[i])) continue;
-          const tag = svgMarkerPath(xScale.forward(s.xs[i]), ys.forward(s.ys[i]), r, shape);
-          if (shape === 'cross') {
-            parts.push(`${tag} stroke="${escapeXml(s.color)}" stroke-width="1.5" stroke-opacity="${s.opacity}" />`);
+          const ptShape = s.pointShapes?.[i] ?? shape;
+          const ptColor = s.pointColors?.[i] ?? s.color;
+          const tag = svgMarkerPath(xScale.forward(s.xs[i]), ys.forward(s.ys[i]), r, ptShape);
+          if (ptShape === 'cross') {
+            parts.push(`${tag} stroke="${escapeXml(ptColor)}" stroke-width="1.5" stroke-opacity="${s.opacity}" />`);
           } else {
-            parts.push(`${tag} fill="${escapeXml(s.color)}" fill-opacity="${s.opacity}" />`);
+            parts.push(`${tag} fill="${escapeXml(ptColor)}" fill-opacity="${s.opacity}" />`);
           }
         }
       }
     } else if (s.type === 'scatter') {
       const cfg = s.config as ScatterSeriesConfig;
       const shape = cfg.shape ?? 'circle';
+      const clampCfg = resolveClampOutliersConfig(cfg.clampOutliers);
       const defaultR = cfg.pointRadius ?? 3.5;
       const sizes = s.sizes;
       const colors = s.pointColors;
+      const pointShapes = s.pointShapes;
       let minSz = Infinity;
       let maxSz = -Infinity;
       if (sizes && cfg.sizeRange) {
@@ -820,29 +891,56 @@ export function exportChartSVG(
         }
       }
       const szSpan = maxSz - minSz || 1;
-      const strokeAttr = cfg.strokeColor
-        ? ` stroke="${escapeXml(cfg.strokeColor)}" stroke-width="${cfg.strokeWidth ?? 1}"`
-        : '';
 
       const stride = Math.max(1, Math.ceil(s.pointCount / 4000));
       for (let i = 0; i < s.pointCount; i += stride) {
         const x = s.xs[i];
         const y = s.ys[i];
         if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-        const px = xScale.forward(x);
-        const py = ys.forward(y);
+        const rawPx = xScale.forward(x);
+        const rawPy = ys.forward(y);
+        const proj = projectScatterPoint(rawPx, rawPy, plot, clampCfg);
         let r = defaultR;
         if (sizes && i < sizes.length && Number.isFinite(sizes[i])) {
           r = cfg.sizeRange
             ? cfg.sizeRange[0] + ((sizes[i] - minSz) / szSpan) * (cfg.sizeRange[1] - cfg.sizeRange[0])
             : Math.max(1.5, sizes[i]);
         }
-        const ptColor = colors?.[i] ?? s.color;
-        const tag = svgMarkerPath(px, py, r, shape);
-        if (shape === 'cross') {
-          parts.push(`${tag} stroke="${escapeXml(ptColor)}" stroke-width="1.5" stroke-opacity="${s.opacity}" />`);
+        const baseColor = colors?.[i] ?? s.color;
+        const styled = cfg.itemStyler
+          ? cfg.itemStyler({
+              x,
+              y,
+              value: y,
+              index: i,
+              seriesId: s.id,
+              seriesName: s.name,
+              defaultColor: baseColor,
+              meta: s.metas?.[i],
+            })
+          : undefined;
+        const ptShape: ScatterShape = proj.clamped
+          ? styled?.shape ?? clampCfg!.shape
+          : styled?.shape ?? pointShapes?.[i] ?? shape;
+        if (styled?.pointRadius !== undefined) {
+          r = styled.pointRadius;
+        } else if (proj.clamped && clampCfg!.pointRadius !== undefined) {
+          r = clampCfg!.pointRadius;
+        }
+        const ptOp = (styled?.opacity ?? 1) * s.opacity;
+        const ptColor = styled?.color ?? (proj.clamped && clampCfg!.color ? clampCfg!.color : baseColor);
+        const strokeC =
+          styled?.strokeColor ?? (proj.clamped && clampCfg!.strokeColor ? clampCfg!.strokeColor : cfg.strokeColor);
+        const strokeW =
+          styled?.strokeWidth ??
+          (proj.clamped && clampCfg!.strokeWidth !== undefined ? clampCfg!.strokeWidth : cfg.strokeWidth ?? 1);
+        const strokeAttr = strokeC ? ` stroke="${escapeXml(strokeC)}" stroke-width="${strokeW}"` : '';
+
+        const tag = svgMarkerPath(proj.px, proj.py, r, ptShape);
+        if (ptShape === 'cross') {
+          parts.push(`${tag} stroke="${escapeXml(strokeC ?? ptColor)}" stroke-width="${strokeW || 1.5}" stroke-opacity="${ptOp}" />`);
         } else {
-          parts.push(`${tag} fill="${escapeXml(ptColor)}" fill-opacity="${s.opacity}"${strokeAttr} />`);
+          parts.push(`${tag} fill="${escapeXml(ptColor)}" fill-opacity="${ptOp}"${strokeAttr} />`);
         }
       }
     } else if (s.type === 'bar' && s.bars) {
@@ -1021,7 +1119,10 @@ export function exportChartSVG(
     }
   }
 
-  // Foreground annotations (line, point, text)
+  // Foreground annotations (line, point, text, plus band/box corner labels)
+  const outsideGutterSvg: string[] = [];
+  for (const bl of svgBoxLabels) parts.push(bl);
+
   for (const ann of annotations) {
     if (ann.type === 'line') {
       const color = ann.color ?? '#c67d14';
@@ -1037,18 +1138,31 @@ export function exportChartSVG(
         if (ann.label && ann.showLabel !== false) {
           const bw = Math.round(ann.label.length * 6.3 + 14);
           const bh = 18;
-          const by =
-            ann.labelPosition === 'end'
-              ? plot.y + plot.height - 23
-              : ann.labelPosition === 'center'
-              ? plot.y + plot.height * 0.5 - 9
-              : plot.y + 6;
-          const bx = Math.min(plot.x + plot.width - bw - 4, Math.max(plot.x + 4, x + 4));
-          parts.push(
-            `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw}" height="${bh}" fill="${escapeXml(theme.tooltipBackground)}" stroke="${escapeXml(theme.gridLine)}" stroke-width="1" shape-rendering="crispEdges" />`,
-            `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="2.5" height="${bh}" fill="${escapeXml(color)}" shape-rendering="crispEdges" />`,
-            `<text x="${(bx + 6.5).toFixed(1)}" y="${(by + bh * 0.5).toFixed(1)}" fill="${escapeXml(theme.text)}" font-size="10.5" font-weight="600" dominant-baseline="middle">${escapeXml(ann.label)}</text>`
-          );
+          if (ann.labelPlacement === 'outside') {
+            if (x >= plot.x - 2 && x <= plot.x + plot.width + 2) {
+              const bx = Math.max(4, Math.min(chartW - bw - 4, x - bw * 0.5));
+              const by = Math.max(2, plot.y - bh - 5);
+              outsideGutterSvg.push(
+                `<line x1="${x}" y1="${plot.y}" x2="${(bx + bw * 0.5).toFixed(1)}" y2="${(by + bh).toFixed(1)}" stroke="${escapeXml(color)}" stroke-opacity="0.65" stroke-width="1" />`,
+                `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw}" height="${bh}" fill="${escapeXml(theme.tooltipBackground)}" stroke="${escapeXml(theme.gridLine)}" stroke-width="1" shape-rendering="crispEdges" />`,
+                `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="2.5" height="${bh}" fill="${escapeXml(color)}" shape-rendering="crispEdges" />`,
+                `<text x="${(bx + 6.5).toFixed(1)}" y="${(by + bh * 0.5).toFixed(1)}" fill="${escapeXml(theme.text)}" font-size="10" font-family="${escapeXml(theme.monoFontFamily)}" font-weight="600" dominant-baseline="middle">${escapeXml(ann.label)}</text>`
+              );
+            }
+          } else {
+            const by =
+              ann.labelPosition === 'end'
+                ? plot.y + plot.height - 23
+                : ann.labelPosition === 'center'
+                ? plot.y + plot.height * 0.5 - 9
+                : plot.y + 6;
+            const bx = Math.min(plot.x + plot.width - bw - 4, Math.max(plot.x + 4, x + 4));
+            parts.push(
+              `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw}" height="${bh}" fill="${escapeXml(theme.tooltipBackground)}" stroke="${escapeXml(theme.gridLine)}" stroke-width="1" shape-rendering="crispEdges" />`,
+              `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="2.5" height="${bh}" fill="${escapeXml(color)}" shape-rendering="crispEdges" />`,
+              `<text x="${(bx + 6.5).toFixed(1)}" y="${(by + bh * 0.5).toFixed(1)}" fill="${escapeXml(theme.text)}" font-size="10.5" font-weight="600" dominant-baseline="middle">${escapeXml(ann.label)}</text>`
+            );
+          }
         }
       } else {
         const ys = ann.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
@@ -1059,18 +1173,31 @@ export function exportChartSVG(
         if (ann.label && ann.showLabel !== false) {
           const bw = Math.round(ann.label.length * 6.3 + 14);
           const bh = 18;
-          const bx =
-            ann.labelPosition === 'start'
-              ? plot.x + 6
-              : ann.labelPosition === 'center'
-              ? plot.x + (plot.width - bw) * 0.5
-              : plot.x + plot.width - bw - 6;
-          const by = y - 21 < plot.y + 3 ? y + 4 : y - 21;
-          parts.push(
-            `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw}" height="${bh}" fill="${escapeXml(theme.tooltipBackground)}" stroke="${escapeXml(theme.gridLine)}" stroke-width="1" shape-rendering="crispEdges" />`,
-            `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="2.5" height="${bh}" fill="${escapeXml(color)}" shape-rendering="crispEdges" />`,
-            `<text x="${(bx + 6.5).toFixed(1)}" y="${(by + bh * 0.5).toFixed(1)}" fill="${escapeXml(theme.text)}" font-size="10.5" font-weight="600" dominant-baseline="middle">${escapeXml(ann.label)}</text>`
-          );
+          if (ann.labelPlacement === 'outside') {
+            if (y >= plot.y - 2 && y <= plot.y + plot.height + 2) {
+              const bx = Math.min(chartW - bw - 2, plot.x + plot.width + 7);
+              const by = Math.max(plot.y + 1, Math.min(plot.y + plot.height - bh - 1, y - bh * 0.5));
+              outsideGutterSvg.push(
+                `<line x1="${plot.x + plot.width}" y1="${y}" x2="${(bx - 1).toFixed(1)}" y2="${(by + bh * 0.5).toFixed(1)}" stroke="${escapeXml(color)}" stroke-opacity="0.6" stroke-width="1" />`,
+                `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw}" height="${bh}" fill="${escapeXml(theme.tooltipBackground)}" stroke="${escapeXml(theme.gridLine)}" stroke-width="1" shape-rendering="crispEdges" />`,
+                `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="2.5" height="${bh}" fill="${escapeXml(color)}" shape-rendering="crispEdges" />`,
+                `<text x="${(bx + 6.5).toFixed(1)}" y="${(by + bh * 0.5).toFixed(1)}" fill="${escapeXml(theme.text)}" font-size="10" font-family="${escapeXml(theme.monoFontFamily)}" font-weight="600" dominant-baseline="middle">${escapeXml(ann.label)}</text>`
+              );
+            }
+          } else {
+            const bx =
+              ann.labelPosition === 'start'
+                ? plot.x + 6
+                : ann.labelPosition === 'center'
+                ? plot.x + (plot.width - bw) * 0.5
+                : plot.x + plot.width - bw - 6;
+            const by = y - 21 < plot.y + 3 ? y + 4 : y - 21;
+            parts.push(
+              `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw}" height="${bh}" fill="${escapeXml(theme.tooltipBackground)}" stroke="${escapeXml(theme.gridLine)}" stroke-width="1" shape-rendering="crispEdges" />`,
+              `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="2.5" height="${bh}" fill="${escapeXml(color)}" shape-rendering="crispEdges" />`,
+              `<text x="${(bx + 6.5).toFixed(1)}" y="${(by + bh * 0.5).toFixed(1)}" fill="${escapeXml(theme.text)}" font-size="10.5" font-weight="600" dominant-baseline="middle">${escapeXml(ann.label)}</text>`
+            );
+          }
         }
       }
     } else if (ann.type === 'point') {
@@ -1080,8 +1207,13 @@ export function exportChartSVG(
       if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
       const color = ann.color ?? '#c83e32';
       const r = ann.radius ?? 4;
-      parts.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${(r + 3.5).toFixed(1)}" fill="none" stroke="${escapeXml(color)}" stroke-opacity="0.55" stroke-width="1" />`);
-      parts.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${r}" fill="${escapeXml(color)}" stroke="${escapeXml(bg)}" stroke-width="1.5" />`);
+      const shape = ann.shape ?? 'circle';
+      parts.push(`${svgMarkerPath(px, py, r + 3.5, shape)} fill="none" stroke="${escapeXml(color)}" stroke-opacity="0.55" stroke-width="1" />`);
+      if (shape === 'cross') {
+        parts.push(`${svgMarkerPath(px, py, r, shape)} fill="none" stroke="${escapeXml(color)}" stroke-width="2" />`);
+      } else {
+        parts.push(`${svgMarkerPath(px, py, r, shape)} fill="${escapeXml(color)}" stroke="${escapeXml(bg)}" stroke-width="1.5" />`);
+      }
       if (ann.label && ann.showLabel !== false) {
         parts.push(`<text x="${px.toFixed(1)}" y="${(py - r - 8).toFixed(1)}" fill="${escapeXml(theme.text)}" font-size="10.5" font-weight="600" text-anchor="middle">${escapeXml(ann.label)}</text>`);
         if (ann.sublabel) {
@@ -1098,7 +1230,9 @@ export function exportChartSVG(
     }
   }
 
-  parts.push(`</g></g>`);
+  parts.push(`</g>`);
+  for (const og of outsideGutterSvg) parts.push(og);
+  parts.push(`</g>`);
 
   // Optional legend strip
   let bottomY = titleHeight + chartH;

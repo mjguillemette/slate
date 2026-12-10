@@ -1,6 +1,6 @@
 {
   "name": "@mjguillemette/slate",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "High-performance, zero-dependency React charting & visualization library with hybrid Canvas 2D + WebGL2 rendering",
   "license": "MIT",
   "repository": {

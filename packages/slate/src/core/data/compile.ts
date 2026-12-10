@@ -30,6 +30,7 @@ import type {
   HistogramSeriesConfig,
   NumericArray,
   ScaleType,
+  ScatterShape,
   SeriesConfig,
   SeriesDataInput,
   SeriesStyleOverride,
@@ -154,6 +155,7 @@ function extractColumnarXY(
   y0s: Float64Array | null;
   sizes: Float32Array | null;
   pointColors: readonly string[] | null;
+  pointShapes: readonly ScatterShape[] | null;
   metas: readonly unknown[] | null;
   pointCategories: (string | undefined)[] | null;
 } {
@@ -173,6 +175,7 @@ function extractColumnarXY(
       y0s,
       sizes,
       pointColors: data.color ?? null,
+      pointShapes: data.shape ?? null,
       metas: data.meta ?? null,
       pointCategories: null,
     };
@@ -184,6 +187,7 @@ function extractColumnarXY(
   let y0s: Float64Array | null = null;
   let sizes: Float32Array | null = null;
   let pointColors: string[] | null = null;
+  let pointShapes: ScatterShape[] | null = null;
   let metas: unknown[] | null = null;
   let pointCategories: (string | undefined)[] | null = null;
 
@@ -225,6 +229,10 @@ function extractColumnarXY(
         if (!pointColors) pointColors = new Array(n);
         pointColors[i] = obj.color;
       }
+      if (obj.shape !== undefined) {
+        if (!pointShapes) pointShapes = new Array(n);
+        pointShapes[i] = obj.shape;
+      }
       if (obj.meta !== undefined || obj.label !== undefined) {
         if (!metas) metas = new Array(n);
         metas[i] = obj.meta ?? (obj.label ? { label: obj.label } : undefined);
@@ -232,7 +240,7 @@ function extractColumnarXY(
     }
   }
 
-  return { xs, ys, y0s, sizes, pointColors, metas, pointCategories };
+  return { xs, ys, y0s, sizes, pointColors, pointShapes, metas, pointCategories };
 }
 
 function detectXScaleType(
@@ -378,7 +386,7 @@ export function compileDataset(options: CompileOptions): CompiledDataset {
 
     if (cfg.type === 'line' || cfg.type === 'scatter' || cfg.type === 'area') {
       const extracted = extractColumnarXY(cfg.data, categoryMap, categories, treatAsTime);
-      const { xs, sizes, pointColors, metas } = extracted;
+      const { xs, sizes, pointColors, pointShapes, metas } = extracted;
       let ys = extracted.ys;
       let y0s = extracted.y0s;
       let rawYs: Float64Array | null = null;
@@ -428,6 +436,7 @@ export function compileDataset(options: CompileOptions): CompiledDataset {
         y0s,
         sizes,
         pointColors,
+        pointShapes,
         metas,
         pointCount: xs.length,
         isMonotonicX: bounds.isMonotonicX,
@@ -964,6 +973,11 @@ export function compileDataset(options: CompileOptions): CompiledDataset {
       } else if (ann.type === 'band' && ann.includeInDomain) {
         expandAxis(ann.axis, ann.yAxisId, ann.from);
         expandAxis(ann.axis, ann.yAxisId, ann.to);
+      } else if (ann.type === 'box' && ann.includeInDomain) {
+        if (ann.xMin !== undefined) expandAxis('x', ann.yAxisId, ann.xMin);
+        if (ann.xMax !== undefined) expandAxis('x', ann.yAxisId, ann.xMax);
+        if (ann.yMin !== undefined) expandAxis('y', ann.yAxisId, ann.yMin);
+        if (ann.yMax !== undefined) expandAxis('y', ann.yAxisId, ann.yMax);
       }
     }
   }

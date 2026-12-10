@@ -10,6 +10,7 @@ import type {
   BoxPlotSeriesConfig,
   ChartPlugin,
   ChartTheme,
+  ClampOutliersConfig,
   CompiledSeries,
   CrosshairConfig,
   CurveType,
@@ -270,6 +271,77 @@ export function drawMarkerShape(
   }
 }
 
+export interface ResolvedClampOutliersConfig {
+  shape: ScatterShape;
+  color?: string;
+  strokeColor?: string;
+  strokeWidth?: number;
+  pointRadius?: number;
+  inset: number;
+}
+
+export function resolveClampOutliersConfig(
+  raw: boolean | ClampOutliersConfig | undefined
+): ResolvedClampOutliersConfig | null {
+  if (!raw) return null;
+  if (raw === true) return { shape: 'diamond', inset: 6 };
+  if (raw.enabled === false) return null;
+  return {
+    shape: raw.shape ?? 'diamond',
+    color: raw.color,
+    strokeColor: raw.strokeColor,
+    strokeWidth: raw.strokeWidth,
+    pointRadius: raw.pointRadius,
+    inset: Math.max(0, raw.inset ?? 6),
+  };
+}
+
+export interface ProjectedScatterPoint {
+  px: number;
+  py: number;
+  clamped: boolean;
+  clampedX: boolean;
+  clampedY: boolean;
+}
+
+/**
+ * Projects a scatter point's raw pixel coordinate into the visible plot rectangle,
+ * dynamically clamping off-scale points to the plot edge (inset by `clampCfg.inset`)
+ * so zooming out or panning seamlessly reveals true unclamped coordinates.
+ */
+export function projectScatterPoint(
+  rawPx: number,
+  rawPy: number,
+  plot: PlotRect,
+  clampCfg: ResolvedClampOutliersConfig | null
+): ProjectedScatterPoint {
+  if (!clampCfg) {
+    return { px: rawPx, py: rawPy, clamped: false, clampedX: false, clampedY: false };
+  }
+  const left = plot.x;
+  const right = plot.x + plot.width;
+  const top = plot.y;
+  const bottom = plot.y + plot.height;
+
+  const clampedX = rawPx < left || rawPx > right;
+  const clampedY = rawPy < top || rawPy > bottom;
+  if (!clampedX && !clampedY) {
+    return { px: rawPx, py: rawPy, clamped: false, clampedX: false, clampedY: false };
+  }
+
+  const insetX = Math.min(clampCfg.inset, plot.width * 0.25);
+  const insetY = Math.min(clampCfg.inset, plot.height * 0.25);
+  const minX = left + insetX;
+  const maxX = right - insetX;
+  const minY = top + insetY;
+  const maxY = bottom - insetY;
+
+  const px = rawPx < left ? minX : rawPx > right ? maxX : Math.max(minX, Math.min(maxX, rawPx));
+  const py = rawPy < top ? minY : rawPy > bottom ? maxY : Math.max(minY, Math.min(maxY, rawPy));
+
+  return { px, py, clamped: true, clampedX, clampedY };
+}
+
 /**
  * Trace a polyline / spline curve through pixel coordinates (px, py) onto ctx.
  * Delegates to the shared math/curves generator (linear, monotone, natural, catmull-rom, cardinal, basis, steps).
@@ -322,6 +394,7 @@ export function renderBackgroundLayer(params: CanvasBaseRenderParams): void {
     yRightScale,
     xAxis,
     yAxis,
+    yAxisRight,
     grid,
     annotations,
     categories,
@@ -395,47 +468,120 @@ export function renderBackgroundLayer(params: CanvasBaseRenderParams): void {
   ctx.rect(plot.x, plot.y, plot.width, plot.height);
   ctx.clip();
 
-  // Reference bands behind grid & data
+  // Reference bands & 2D ReferenceBoxes behind gridlines & data (so opaque pastel fills stay crisp under gridlines)
   for (let i = 0; i < annotations.length; i++) {
     const ann = annotations[i];
-    if (ann.type !== 'band') continue;
-    ctx.save();
-    ctx.fillStyle = withAlpha(ann.color ?? theme.palette[0], ann.opacity ?? 0.14);
-    if (ann.axis === 'x') {
-      const a = xScale.forward(resolveScaleValue(ann.from, xScale, categories));
-      const b = xScale.forward(resolveScaleValue(ann.to, xScale, categories));
-      if (!Number.isFinite(a) || !Number.isFinite(b)) {
-        ctx.restore();
-        continue;
+    if (ann.type === 'band') {
+      ctx.save();
+      ctx.fillStyle = withAlpha(ann.color ?? theme.palette[0], ann.opacity ?? 0.14);
+      if (ann.axis === 'x') {
+        const a = xScale.forward(resolveScaleValue(ann.from, xScale, categories));
+        const b = xScale.forward(resolveScaleValue(ann.to, xScale, categories));
+        if (!Number.isFinite(a) || !Number.isFinite(b)) {
+          ctx.restore();
+          continue;
+        }
+        const x0 = snapPixel(Math.min(a, b), dpr);
+        const x1 = snapPixel(Math.max(a, b), dpr);
+        const w = Math.max(1 / dpr, x1 - x0);
+        ctx.fillRect(x0, plot.y, w, plot.height);
+        if (ann.borderColor) {
+          ctx.strokeStyle = ann.borderColor;
+          ctx.lineWidth = crispLineWidth(ann.borderWidth ?? 1, dpr);
+          ctx.strokeRect(x0, plot.y, w, plot.height);
+        }
+      } else {
+        const ys = ann.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
+        const a = ys.forward(resolveScaleValue(ann.from, ys, categories));
+        const b = ys.forward(resolveScaleValue(ann.to, ys, categories));
+        if (!Number.isFinite(a) || !Number.isFinite(b)) {
+          ctx.restore();
+          continue;
+        }
+        const y0 = snapPixel(Math.min(a, b), dpr);
+        const y1 = snapPixel(Math.max(a, b), dpr);
+        const h = Math.max(1 / dpr, y1 - y0);
+        ctx.fillRect(plot.x, y0, plot.width, h);
+        if (ann.borderColor) {
+          ctx.strokeStyle = ann.borderColor;
+          ctx.lineWidth = crispLineWidth(ann.borderWidth ?? 1, dpr);
+          ctx.strokeRect(plot.x, y0, plot.width, h);
+        }
       }
-      const x0 = snapPixel(Math.min(a, b), dpr);
-      const x1 = snapPixel(Math.max(a, b), dpr);
-      const w = Math.max(1 / dpr, x1 - x0);
-      ctx.fillRect(x0, plot.y, w, plot.height);
-      if (ann.borderColor) {
-        ctx.strokeStyle = ann.borderColor;
-        ctx.lineWidth = crispLineWidth(ann.borderWidth ?? 1, dpr);
-        ctx.strokeRect(x0, plot.y, w, plot.height);
-      }
-    } else {
+      ctx.restore();
+    } else if (ann.type === 'box') {
       const ys = ann.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
-      const a = ys.forward(resolveScaleValue(ann.from, ys, categories));
-      const b = ys.forward(resolveScaleValue(ann.to, ys, categories));
-      if (!Number.isFinite(a) || !Number.isFinite(b)) {
-        ctx.restore();
+      const yAxisCfg = ann.yAxisId === 'right' ? yAxisRight : yAxis;
+      const xLowEdge = xAxis?.invert ? plot.x + plot.width : plot.x;
+      const xHighEdge = xAxis?.invert ? plot.x : plot.x + plot.width;
+      const yLowEdge = yAxisCfg?.invert ? plot.y : plot.y + plot.height;
+      const yHighEdge = yAxisCfg?.invert ? plot.y + plot.height : plot.y;
+
+      const xa =
+        ann.xMin !== undefined
+          ? xScale.forward(resolveScaleValue(ann.xMin, xScale, categories))
+          : xLowEdge;
+      const xb =
+        ann.xMax !== undefined
+          ? xScale.forward(resolveScaleValue(ann.xMax, xScale, categories))
+          : xHighEdge;
+      const ya = ann.yMin !== undefined ? ys.forward(ann.yMin) : yLowEdge;
+      const yb = ann.yMax !== undefined ? ys.forward(ann.yMax) : yHighEdge;
+
+      if (!Number.isFinite(xa) || !Number.isFinite(xb) || !Number.isFinite(ya) || !Number.isFinite(yb)) {
         continue;
       }
-      const y0 = snapPixel(Math.min(a, b), dpr);
-      const y1 = snapPixel(Math.max(a, b), dpr);
+      const x0 = snapPixel(Math.max(plot.x, Math.min(xa, xb)), dpr);
+      const x1 = snapPixel(Math.min(plot.x + plot.width, Math.max(xa, xb)), dpr);
+      const y0 = snapPixel(Math.max(plot.y, Math.min(ya, yb)), dpr);
+      const y1 = snapPixel(Math.min(plot.y + plot.height, Math.max(ya, yb)), dpr);
+      if (x1 <= x0 || y1 <= y0) continue;
+
+      const w = Math.max(1 / dpr, x1 - x0);
       const h = Math.max(1 / dpr, y1 - y0);
-      ctx.fillRect(plot.x, y0, plot.width, h);
+      ctx.save();
+      ctx.fillStyle = withAlpha(ann.color ?? theme.palette[0], ann.opacity ?? 0.14);
+      ctx.fillRect(x0, y0, w, h);
       if (ann.borderColor) {
         ctx.strokeStyle = ann.borderColor;
         ctx.lineWidth = crispLineWidth(ann.borderWidth ?? 1, dpr);
-        ctx.strokeRect(plot.x, y0, plot.width, h);
+        if (ann.borderDash && ann.borderDash.length > 0) {
+          ctx.setLineDash([...ann.borderDash]);
+        }
+        ctx.strokeRect(x0, y0, w, h);
+      }
+      ctx.restore();
+    }
+  }
+
+  // Create shared plugin context for Layer 0 hooks (beforeGrid & beforeData)
+  const bgPluginCtx =
+    plugins && plugins.length > 0 && series
+      ? createPluginDrawContext({
+          ctx,
+          width,
+          height,
+          dpr,
+          plot,
+          theme,
+          series,
+          xScale,
+          yScale,
+          yRightScale,
+          isHorizontal,
+          categories,
+        })
+      : null;
+
+  // Plugin hook: beforeGrid (runs behind gridlines — ideal for opaque quadrant/zone fills)
+  if (plugins && bgPluginCtx) {
+    for (let p = 0; p < plugins.length; p++) {
+      if (plugins[p].beforeGrid) {
+        ctx.save();
+        plugins[p].beforeGrid!(bgPluginCtx);
+        ctx.restore();
       }
     }
-    ctx.restore();
   }
 
   // Crisp DPR-snapped gridlines (supports custom color, lineWidth, lineDash, opacity)
@@ -480,25 +626,11 @@ export function renderBackgroundLayer(params: CanvasBaseRenderParams): void {
   ctx.setLineDash([]);
 
   // Plugin hook: beforeData (runs above gridlines and behind BOTH WebGL2 and Canvas 2D data)
-  if (plugins && plugins.length > 0 && series) {
-    const pluginCtx = createPluginDrawContext({
-      ctx,
-      width,
-      height,
-      dpr,
-      plot,
-      theme,
-      series,
-      xScale,
-      yScale,
-      yRightScale,
-      isHorizontal,
-      categories,
-    });
+  if (plugins && bgPluginCtx) {
     for (let p = 0; p < plugins.length; p++) {
       if (plugins[p].beforeData) {
         ctx.save();
-        plugins[p].beforeData!(pluginCtx);
+        plugins[p].beforeData!(bgPluginCtx);
         ctx.restore();
       }
     }
@@ -542,47 +674,134 @@ export function renderCanvasDataAndAxesLayer(params: CanvasDataRenderParams): nu
   // Sort by zIndex stably
   const ordered = series.slice().sort((a, b) => a.zIndex - b.zIndex);
 
-  // Per-frame shared label collision registry, unclipped right-edge endpoint label queue,
+  // Per-frame shared label collision registry, unclipped right/top gutter label queues,
   // and deferred foreground typography queue (drawn above all curves/bars/reference lines with crisp halos)
   const labelPlacer = new LabelPlacer();
   const endLabels: EndLabelItem[] = [];
+  const topGutterLabels: TopGutterLabelItem[] = [];
   const deferredDataLabels: Array<() => void> = [];
-  const bandLabelsToDraw: Array<{ text: string; x: number; y: number; align: CanvasTextAlign }> = [];
+  const bandLabelsToDraw: RegionLabelItem[] = [];
 
-  // Reserve ReferenceBand label areas upfront so plugins, ReferenceLine badges, & data labels never collide with them
+  // Reserve ReferenceBand & ReferenceBox label areas upfront so plugins, ReferenceLine badges, & data labels never collide with them
   for (let i = 0; i < annotations.length; i++) {
     const ann = annotations[i];
-    if (ann.type !== 'band' || !ann.label || ann.showLabel === false) continue;
-    ctx.font = `600 ${theme.fontSize}px ${theme.fontFamily}`;
-    const tw = ctx.measureText(ann.label).width;
-    const th = theme.fontSize + 4;
-    if (ann.axis === 'x') {
-      const a = xScale.forward(resolveScaleValue(ann.from, xScale, categories));
-      const b = xScale.forward(resolveScaleValue(ann.to, xScale, categories));
-      if (Number.isFinite(a) && Number.isFinite(b)) {
-        const x0 = Math.min(a, b);
-        const x1 = Math.max(a, b);
-        if (x1 > plot.x + 12 && x0 < plot.x + plot.width - 12) {
-          const lx = Math.max(plot.x + 6, x0 + 6);
-          const ly = plot.y + 6;
-          labelPlacer.reserve({ x: lx - 2, y: ly - 2, width: tw + 4, height: th });
-          bandLabelsToDraw.push({ text: ann.label, x: lx, y: ly, align: 'left' });
+    if (ann.type === 'band') {
+      if (!ann.label || ann.showLabel === false) continue;
+      ctx.font = `600 ${theme.fontSize}px ${theme.fontFamily}`;
+      const tw = ctx.measureText(ann.label).width;
+      const th = theme.fontSize + 4;
+      if (ann.axis === 'x') {
+        const a = xScale.forward(resolveScaleValue(ann.from, xScale, categories));
+        const b = xScale.forward(resolveScaleValue(ann.to, xScale, categories));
+        if (Number.isFinite(a) && Number.isFinite(b)) {
+          const x0 = Math.min(a, b);
+          const x1 = Math.max(a, b);
+          if (x1 > plot.x + 12 && x0 < plot.x + plot.width - 12) {
+            const lx = Math.max(plot.x + 6, x0 + 6);
+            const ly = plot.y + 6;
+            labelPlacer.reserve({ x: lx - 2, y: ly - 2, width: tw + 4, height: th });
+            bandLabelsToDraw.push({ text: ann.label, x: lx, y: ly, align: 'left', baseline: 'top' });
+          }
+        }
+      } else {
+        const ys = ann.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
+        const a = ys.forward(resolveScaleValue(ann.from, ys, categories));
+        const b = ys.forward(resolveScaleValue(ann.to, ys, categories));
+        if (Number.isFinite(a) && Number.isFinite(b)) {
+          const y0 = Math.min(a, b);
+          const y1 = Math.max(a, b);
+          if (y1 > plot.y + 12 && y0 < plot.y + plot.height - 12) {
+            const lx = plot.x + plot.width - 6;
+            const ly = Math.max(plot.y + 5, y0 + 5);
+            labelPlacer.reserve({ x: lx - tw - 2, y: ly - 2, width: tw + 4, height: th });
+            bandLabelsToDraw.push({ text: ann.label, x: lx, y: ly, align: 'right', baseline: 'top' });
+          }
         }
       }
-    } else {
+    } else if (ann.type === 'box') {
+      if ((!ann.label && !ann.sublabel) || ann.showLabel === false) continue;
       const ys = ann.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
-      const a = ys.forward(resolveScaleValue(ann.from, ys, categories));
-      const b = ys.forward(resolveScaleValue(ann.to, ys, categories));
-      if (Number.isFinite(a) && Number.isFinite(b)) {
-        const y0 = Math.min(a, b);
-        const y1 = Math.max(a, b);
-        if (y1 > plot.y + 12 && y0 < plot.y + plot.height - 12) {
-          const lx = plot.x + plot.width - 6;
-          const ly = Math.max(plot.y + 5, y0 + 5);
-          labelPlacer.reserve({ x: lx - tw - 2, y: ly - 2, width: tw + 4, height: th });
-          bandLabelsToDraw.push({ text: ann.label, x: lx, y: ly, align: 'right' });
-        }
+      const yAxisCfg = ann.yAxisId === 'right' ? yAxisRight : yAxis;
+      const xLowEdge = xAxis?.invert ? plot.x + plot.width : plot.x;
+      const xHighEdge = xAxis?.invert ? plot.x : plot.x + plot.width;
+      const yLowEdge = yAxisCfg?.invert ? plot.y : plot.y + plot.height;
+      const yHighEdge = yAxisCfg?.invert ? plot.y + plot.height : plot.y;
+
+      const xa =
+        ann.xMin !== undefined
+          ? xScale.forward(resolveScaleValue(ann.xMin, xScale, categories))
+          : xLowEdge;
+      const xb =
+        ann.xMax !== undefined
+          ? xScale.forward(resolveScaleValue(ann.xMax, xScale, categories))
+          : xHighEdge;
+      const ya = ann.yMin !== undefined ? ys.forward(ann.yMin) : yLowEdge;
+      const yb = ann.yMax !== undefined ? ys.forward(ann.yMax) : yHighEdge;
+      if (!Number.isFinite(xa) || !Number.isFinite(xb) || !Number.isFinite(ya) || !Number.isFinite(yb)) {
+        continue;
       }
+
+      const x0 = Math.max(plot.x, Math.min(xa, xb));
+      const x1 = Math.min(plot.x + plot.width, Math.max(xa, xb));
+      const y0 = Math.max(plot.y, Math.min(ya, yb));
+      const y1 = Math.min(plot.y + plot.height, Math.max(ya, yb));
+      if (x1 - x0 < 28 || y1 - y0 < 18) continue;
+
+      const mainText = ann.label ?? '';
+      const subText = ann.sublabel;
+      ctx.font = `600 ${theme.fontSize}px ${theme.fontFamily}`;
+      const mainW = mainText ? ctx.measureText(mainText).width : 0;
+      ctx.font = `400 ${Math.max(9.5, theme.fontSize - 1)}px ${theme.fontFamily}`;
+      const subW = subText ? ctx.measureText(subText).width : 0;
+      const tw = Math.max(mainW, subW);
+      const th = (mainText ? theme.fontSize + 2 : 0) + (subText ? Math.max(9.5, theme.fontSize - 1) + 4 : 0);
+
+      const pos = ann.labelAlign ?? 'top-left';
+      const pad = 8;
+      let lx: number;
+      let ly: number;
+      let align: CanvasTextAlign;
+      let baseline: CanvasTextBaseline;
+      if (pos === 'top-right') {
+        lx = x1 - pad;
+        ly = y0 + pad;
+        align = 'right';
+        baseline = 'top';
+      } else if (pos === 'bottom-left') {
+        lx = x0 + pad;
+        ly = y1 - pad;
+        align = 'left';
+        baseline = 'bottom';
+      } else if (pos === 'bottom-right') {
+        lx = x1 - pad;
+        ly = y1 - pad;
+        align = 'right';
+        baseline = 'bottom';
+      } else if (pos === 'center') {
+        lx = (x0 + x1) * 0.5;
+        ly = (y0 + y1) * 0.5;
+        align = 'center';
+        baseline = 'middle';
+      } else {
+        lx = x0 + pad;
+        ly = y0 + pad;
+        align = 'left';
+        baseline = 'top';
+      }
+
+      const rx = align === 'right' ? lx - tw - 2 : align === 'center' ? lx - tw * 0.5 - 2 : lx - 2;
+      const ry = baseline === 'bottom' ? ly - th - 2 : baseline === 'middle' ? ly - th * 0.5 - 2 : ly - 2;
+      labelPlacer.reserve({ x: rx, y: ry, width: tw + 4, height: th + 4 });
+      bandLabelsToDraw.push({
+        text: mainText,
+        sublabel: subText,
+        x: lx,
+        y: ly,
+        align,
+        baseline,
+        color: ann.labelColor,
+        haloColor: ann.color ? withAlpha(ann.color, Math.min(0.92, (ann.opacity ?? 0.14) + 0.55)) : undefined,
+      });
     }
   }
 
@@ -709,7 +928,7 @@ export function renderCanvasDataAndAxesLayer(params: CanvasDataRenderParams): nu
     }
   }
 
-  // ---- 2. Foreground Annotations (lines/markers + crisp collision-free badges & band labels) ----
+  // ---- 2. Foreground Annotations (lines/markers + crisp collision-free badges & band/box labels) ----
   renderForegroundAnnotations(
     ctx,
     annotations,
@@ -722,7 +941,9 @@ export function renderCanvasDataAndAxesLayer(params: CanvasDataRenderParams): nu
     isHorizontal,
     dpr,
     labelPlacer,
-    bandLabelsToDraw
+    bandLabelsToDraw,
+    endLabels,
+    topGutterLabels
   );
 
   // ---- 2a. Deferred Series Data Labels (drawn above all lines/bars/reference lines with crisp halos & AABB collision) ----
@@ -760,12 +981,119 @@ export function renderCanvasDataAndAxesLayer(params: CanvasDataRenderParams): nu
   // ---- 3. Axes, Ticks & Labels ----
   renderAxes(ctx, width, height, dpr, plot, theme, xScale, yScale, yRightScale, xAxis, yAxis, yAxisRight);
 
-  // ---- 4. Direct End-of-Line Labels (unclipped right gutter with graceful vertical relaxation) ----
+  // ---- 4. Direct End-of-Line & Outside-Y Threshold Labels (unclipped right gutter with vertical relaxation) ----
   if (endLabels.length > 0) {
     renderEndLabels(ctx, endLabels, width, plot, yRightScale !== null, theme, dpr, labelPlacer);
   }
 
+  // ---- 5. Outside-X Threshold Labels (unclipped top gutter above plot.y with horizontal relaxation) ----
+  if (topGutterLabels.length > 0) {
+    renderTopGutterLabels(ctx, topGutterLabels, width, plot, theme, dpr);
+  }
+
   return drawnPoints;
+}
+
+interface RegionLabelItem {
+  text: string;
+  sublabel?: string;
+  x: number;
+  y: number;
+  align: CanvasTextAlign;
+  baseline: CanvasTextBaseline;
+  color?: string;
+  haloColor?: string;
+}
+
+interface TopGutterLabelItem {
+  anchorX: number;
+  text: string;
+  accentColor: string;
+  textColor?: string;
+  fontSize?: number;
+  fontWeight?: number | string;
+  opacity?: number;
+}
+
+function renderTopGutterLabels(
+  ctx: CanvasRenderingContext2D,
+  items: readonly TopGutterLabelItem[],
+  canvasWidth: number,
+  plot: PlotRect,
+  theme: ChartTheme,
+  dpr: number
+): void {
+  const gapX = 4;
+  interface MeasuredTop {
+    item: TopGutterLabelItem;
+    font: string;
+    bw: number;
+    bh: number;
+    x: number;
+  }
+
+  const measured: MeasuredTop[] = items.map((item) => {
+    const fs = item.fontSize ?? Math.max(9.5, theme.fontSize - 0.5);
+    const fw = item.fontWeight ?? 600;
+    const font = `${fw} ${fs}px ${theme.monoFontFamily}`;
+    ctx.font = font;
+    const tw = ctx.measureText(item.text).width;
+    const bw = snapPixel(tw + 13, dpr);
+    const bh = snapPixel(Math.max(17, fs + 7), dpr);
+    const clampedX = Math.max(4, Math.min(canvasWidth - bw - 4, item.anchorX - bw * 0.5));
+    return { item, font, bw, bh, x: clampedX };
+  });
+
+  // Sort left-to-right and relax overlaps horizontally
+  measured.sort((a, b) => a.item.anchorX - b.item.anchorX);
+  const minX = 4;
+  const maxRight = canvasWidth - 4;
+  for (let i = 1; i < measured.length; i++) {
+    const prev = measured[i - 1];
+    const cur = measured[i];
+    const minLeft = prev.x + prev.bw + gapX;
+    if (cur.x < minLeft) {
+      const overlap = minLeft - cur.x;
+      const prevRoom = i === 1 ? prev.x - minX : prev.x - (measured[i - 2].x + measured[i - 2].bw + gapX);
+      const shiftLeft = Math.min(overlap * 0.5, Math.max(0, prevRoom));
+      prev.x -= shiftLeft;
+      cur.x = prev.x + prev.bw + gapX;
+    }
+  }
+  for (let i = measured.length - 1; i >= 0; i--) {
+    const cur = measured[i];
+    const limitX = i === measured.length - 1 ? maxRight - cur.bw : measured[i + 1].x - cur.bw - gapX;
+    if (cur.x > limitX) cur.x = Math.max(minX, limitX);
+  }
+
+  const hairline = crispLineWidth(1, dpr);
+
+  for (let i = 0; i < measured.length; i++) {
+    const m = measured[i];
+    const { item, font, bw, bh } = m;
+    const bx = snapPixel(m.x, dpr);
+    const by = snapPixel(Math.max(2, plot.y - bh - 5), dpr);
+    const badgeMidX = bx + bw * 0.5;
+
+    ctx.save();
+    ctx.font = font;
+    if (item.opacity !== undefined && item.opacity < 1) {
+      ctx.globalAlpha = Math.max(0.05, item.opacity);
+    }
+
+    // Crisp hairline leader tick connecting top plot border at exact anchorX up to the badge
+    if (plot.y - (by + bh) >= 1) {
+      ctx.strokeStyle = withAlpha(item.accentColor, 0.65);
+      ctx.lineWidth = hairline;
+      ctx.beginPath();
+      ctx.moveTo(snapStroke(item.anchorX, dpr, 1), snapPixel(plot.y, dpr));
+      ctx.lineTo(snapStroke(badgeMidX, dpr, 1), snapPixel(by + bh + 0.5, dpr));
+      ctx.stroke();
+    }
+
+    drawEditorialBadge(ctx, item.text, bx, by, bw, bh, item.accentColor, theme, dpr, item.textColor);
+    ctx.restore();
+  }
 }
 
 /**
@@ -1094,13 +1422,14 @@ function drawLineSeries(
         : undefined;
       const ptColor = styled?.color ?? s.pointColors?.[i] ?? s.color;
       const ptOp = (styled?.opacity ?? 1) * opacity;
+      const ptShape = styled?.shape ?? s.pointShapes?.[i] ?? shape;
       const r = styled?.pointRadius ?? baseR;
       const fill = cfg.pointFillColor ?? ptColor;
       const stroke = styled?.strokeColor ?? cfg.pointStrokeColor;
       const sw = styled?.strokeWidth ?? cfg.pointStrokeWidth ?? 1.5;
 
-      drawMarkerShape(ctx, xScale.forward(x), yScale.forward(y), r, shape);
-      if (shape === 'cross') {
+      drawMarkerShape(ctx, xScale.forward(x), yScale.forward(y), r, ptShape);
+      if (ptShape === 'cross') {
         ctx.strokeStyle = withAlpha(stroke ?? ptColor, ptOp);
         ctx.lineWidth = crispLineWidth(sw, dpr);
         ctx.stroke();
@@ -1339,26 +1668,43 @@ function drawAreaSeries(
   flushSegment();
 
   if (cfg.showPoints && indices.length <= 4000) {
-    const r = cfg.pointRadius ?? 3;
+    const baseR = cfg.pointRadius ?? 3;
     const shape = cfg.pointShape ?? 'circle';
-    const fill = cfg.pointFillColor ?? s.color;
-    const stroke = cfg.pointStrokeColor;
-    const sw = cfg.pointStrokeWidth ?? 1.5;
     for (let k = 0; k < indices.length; k++) {
       const i = indices[k];
       const x = s.xs[i];
       const y = s.ys[i];
       if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-      drawMarkerShape(ctx, xScale.forward(x), yScale.forward(y), r, shape);
-      if (shape === 'cross') {
-        ctx.strokeStyle = withAlpha(stroke ?? s.color, opacity);
+      const styled = cfg.itemStyler
+        ? cfg.itemStyler({
+            x,
+            y,
+            value: y,
+            index: i,
+            seriesId: s.id,
+            seriesName: s.name,
+            defaultColor: s.pointColors?.[i] ?? s.color,
+            meta: s.metas?.[i],
+          })
+        : undefined;
+      const ptColor = styled?.color ?? s.pointColors?.[i] ?? s.color;
+      const ptOp = (styled?.opacity ?? 1) * opacity;
+      const ptShape = styled?.shape ?? s.pointShapes?.[i] ?? shape;
+      const r = styled?.pointRadius ?? baseR;
+      const fill = cfg.pointFillColor ?? ptColor;
+      const stroke = styled?.strokeColor ?? cfg.pointStrokeColor;
+      const sw = styled?.strokeWidth ?? cfg.pointStrokeWidth ?? 1.5;
+
+      drawMarkerShape(ctx, xScale.forward(x), yScale.forward(y), r, ptShape);
+      if (ptShape === 'cross') {
+        ctx.strokeStyle = withAlpha(stroke ?? ptColor, ptOp);
         ctx.lineWidth = crispLineWidth(sw, dpr);
         ctx.stroke();
       } else {
-        ctx.fillStyle = withAlpha(fill, opacity);
+        ctx.fillStyle = withAlpha(fill, ptOp);
         ctx.fill();
         if (stroke) {
-          ctx.strokeStyle = withAlpha(stroke, opacity);
+          ctx.strokeStyle = withAlpha(stroke, ptOp);
           ctx.lineWidth = crispLineWidth(sw, dpr);
           ctx.stroke();
         }
@@ -1487,10 +1833,12 @@ function drawScatterSeries(
   const cfg = s.config as ScatterSeriesConfig;
   const defaultR = cfg.pointRadius ?? 4;
   const shape = cfg.shape ?? 'circle';
+  const clampCfg = resolveClampOutliersConfig(cfg.clampOutliers);
   const xs = s.xs;
   const ys = s.ys;
   const sizes = s.sizes;
   const colors = s.pointColors;
+  const pointShapes = s.pointShapes;
   const n = s.pointCount;
   const dlCfg = resolveDataLabelConfig(cfg.dataLabels);
 
@@ -1524,8 +1872,17 @@ function drawScatterSeries(
   const minPy = plot.y - 16;
   const maxPy = plot.y + plot.height + 16;
 
-  // Fast batched path when uniform circle with uniform color & radius and no styler/labels
-  if (shape === 'circle' && !sizes && !colors && !cfg.strokeColor && !cfg.itemStyler && !dlCfg) {
+  // Fast batched path when uniform circle with uniform color & radius and no per-point overrides / clamping
+  if (
+    shape === 'circle' &&
+    !sizes &&
+    !colors &&
+    !pointShapes &&
+    !cfg.strokeColor &&
+    !cfg.itemStyler &&
+    !dlCfg &&
+    !clampCfg
+  ) {
     ctx.beginPath();
     for (let i = 0; i < n; i++) {
       const x = xs[i];
@@ -1549,9 +1906,20 @@ function drawScatterSeries(
     const x = xs[i];
     const y = ys[i];
     if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-    const px = xScale.forward(x);
-    const py = yScale.forward(y);
-    if (px < minPx || px > maxPx || py < minPy || py > maxPy) continue;
+    const rawPx = xScale.forward(x);
+    const rawPy = yScale.forward(y);
+    let px = rawPx;
+    let py = rawPy;
+    let isClamped = false;
+
+    if (clampCfg) {
+      const proj = projectScatterPoint(rawPx, rawPy, plot, clampCfg);
+      px = proj.px;
+      py = proj.py;
+      isClamped = proj.clamped;
+    } else if (rawPx < minPx || rawPx > maxPx || rawPy < minPy || rawPy > maxPy) {
+      continue;
+    }
 
     let r = defaultR;
     if (sizes && i < sizes.length && Number.isFinite(sizes[i])) {
@@ -1577,14 +1945,27 @@ function drawScatterSeries(
         })
       : undefined;
 
-    if (styled?.pointRadius !== undefined) r = styled.pointRadius;
+    const ptShape: ScatterShape = isClamped
+      ? styled?.shape ?? clampCfg!.shape
+      : styled?.shape ?? pointShapes?.[i] ?? shape;
+
+    if (styled?.pointRadius !== undefined) {
+      r = styled.pointRadius;
+    } else if (isClamped && clampCfg!.pointRadius !== undefined) {
+      r = clampCfg!.pointRadius;
+    }
+
     const ptOp = (styled?.opacity ?? 1) * opacity;
-    const ptColor = withAlpha(styled?.color ?? baseColor, ptOp);
-    const strokeC = styled?.strokeColor ?? cfg.strokeColor;
-    const strokeW = styled?.strokeWidth ?? cfg.strokeWidth ?? 1;
+    const fillBase = styled?.color ?? (isClamped && clampCfg!.color ? clampCfg!.color : baseColor);
+    const ptColor = withAlpha(fillBase, ptOp);
+    const strokeC =
+      styled?.strokeColor ?? (isClamped && clampCfg!.strokeColor ? clampCfg!.strokeColor : cfg.strokeColor);
+    const strokeW =
+      styled?.strokeWidth ??
+      (isClamped && clampCfg!.strokeWidth !== undefined ? clampCfg!.strokeWidth : cfg.strokeWidth ?? 1);
 
     ctx.fillStyle = ptColor;
-    if (shape === 'cross') {
+    if (ptShape === 'cross') {
       ctx.strokeStyle = strokeC ? withAlpha(strokeC, ptOp) : ptColor;
       ctx.lineWidth = strokeW || 1.6;
     } else if (strokeC) {
@@ -1592,8 +1973,8 @@ function drawScatterSeries(
       ctx.lineWidth = strokeW;
     }
 
-    drawMarkerShape(ctx, px, py, r, shape);
-    if (shape === 'cross') {
+    drawMarkerShape(ctx, px, py, r, ptShape);
+    if (ptShape === 'cross') {
       ctx.stroke();
     } else {
       ctx.fill();
@@ -2225,7 +2606,9 @@ function renderForegroundAnnotations(
   isHorizontal: boolean,
   dpr: number,
   labelPlacer: LabelPlacer,
-  bandLabels: readonly { text: string; x: number; y: number; align: CanvasTextAlign }[]
+  bandLabels: readonly RegionLabelItem[],
+  endLabels: EndLabelItem[],
+  topGutterLabels: TopGutterLabelItem[]
 ): void {
   const hairline = crispLineWidth(1, dpr);
   const plotBounds = { x: plot.x + 3, y: plot.y + 3, width: Math.max(10, plot.width - 6), height: Math.max(10, plot.height - 6) };
@@ -2258,7 +2641,7 @@ function renderForegroundAnnotations(
 
   for (let i = 0; i < annotations.length; i++) {
     const ann = annotations[i];
-    if (ann.type === 'band') continue;
+    if (ann.type === 'band' || ann.type === 'box') continue;
 
     ctx.save();
     if (ann.type === 'line') {
@@ -2280,17 +2663,28 @@ function renderForegroundAnnotations(
         ctx.stroke();
 
         if (ann.label && ann.showLabel !== false) {
-          ctx.font = `600 10.5px ${theme.fontFamily}`;
-          const tw = ctx.measureText(ann.label).width;
-          const bw = snapPixel(tw + 13, dpr);
-          const ly =
-            ann.labelPosition === 'end'
-              ? plot.y + plot.height - 23
-              : ann.labelPosition === 'center'
-              ? plot.y + plot.height * 0.5 - 9
-              : plot.y + 6;
-          const lx = Math.min(plot.x + plot.width - bw - 4, Math.max(plot.x + 4, px + 4));
-          lineLabels.push({ text: ann.label, prefX: lx, prefY: ly, color });
+          if (ann.labelPlacement === 'outside') {
+            if (px >= plot.x - 2 && px <= plot.x + plot.width + 2) {
+              topGutterLabels.push({
+                anchorX: px,
+                text: ann.label,
+                accentColor: color,
+                opacity: ann.opacity,
+              });
+            }
+          } else {
+            ctx.font = `600 10.5px ${theme.fontFamily}`;
+            const tw = ctx.measureText(ann.label).width;
+            const bw = snapPixel(tw + 13, dpr);
+            const ly =
+              ann.labelPosition === 'end'
+                ? plot.y + plot.height - 23
+                : ann.labelPosition === 'center'
+                ? plot.y + plot.height * 0.5 - 9
+                : plot.y + 6;
+            const lx = Math.min(plot.x + plot.width - bw - 4, Math.max(plot.x + 4, px + 4));
+            lineLabels.push({ text: ann.label, prefX: lx, prefY: ly, color });
+          }
         }
       } else {
         const ys = ann.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
@@ -2305,17 +2699,29 @@ function renderForegroundAnnotations(
         ctx.stroke();
 
         if (ann.label && ann.showLabel !== false) {
-          ctx.font = `600 10.5px ${theme.fontFamily}`;
-          const tw = ctx.measureText(ann.label).width;
-          const bw = snapPixel(tw + 13, dpr);
-          const lx =
-            ann.labelPosition === 'start'
-              ? plot.x + 6
-              : ann.labelPosition === 'center'
-              ? plot.x + (plot.width - bw) * 0.5
-              : plot.x + plot.width - bw - 6;
-          const ly = py - 21 < plot.y + 3 ? py + 4 : py - 21;
-          lineLabels.push({ text: ann.label, prefX: lx, prefY: ly, color });
+          if (ann.labelPlacement === 'outside') {
+            if (py >= plot.y - 2 && py <= plot.y + plot.height + 2) {
+              endLabels.push({
+                anchorX: plot.x + plot.width,
+                anchorY: py,
+                text: ann.label,
+                accentColor: color,
+                opacity: ann.opacity,
+              });
+            }
+          } else {
+            ctx.font = `600 10.5px ${theme.fontFamily}`;
+            const tw = ctx.measureText(ann.label).width;
+            const bw = snapPixel(tw + 13, dpr);
+            const lx =
+              ann.labelPosition === 'start'
+                ? plot.x + 6
+                : ann.labelPosition === 'center'
+                ? plot.x + (plot.width - bw) * 0.5
+                : plot.x + plot.width - bw - 6;
+            const ly = py - 21 < plot.y + 3 ? py + 4 : py - 21;
+            lineLabels.push({ text: ann.label, prefX: lx, prefY: ly, color });
+          }
         }
       }
     } else if (ann.type === 'point') {
@@ -2332,20 +2738,25 @@ function renderForegroundAnnotations(
       }
       const color = ann.color ?? '#c83e32';
       const r = ann.radius ?? 4;
+      const shape = ann.shape ?? 'circle';
 
-      ctx.beginPath();
-      ctx.arc(px, py, r + 3.5, 0, Math.PI * 2);
+      drawMarkerShape(ctx, px, py, r + 3.5, shape);
       ctx.strokeStyle = withAlpha(color, 0.55);
       ctx.lineWidth = hairline;
       ctx.stroke();
 
-      ctx.beginPath();
-      ctx.arc(px, py, r, 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.fill();
-      ctx.strokeStyle = theme.background;
-      ctx.lineWidth = crispLineWidth(1.5, dpr);
-      ctx.stroke();
+      drawMarkerShape(ctx, px, py, r, shape);
+      if (shape === 'cross') {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = crispLineWidth(2, dpr);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.strokeStyle = theme.background;
+        ctx.lineWidth = crispLineWidth(1.5, dpr);
+        ctx.stroke();
+      }
 
       if (ann.label && ann.showLabel !== false) {
         pointCallouts.push({ px, py, r, label: ann.label, sublabel: ann.sublabel, color });
@@ -2376,16 +2787,43 @@ function renderForegroundAnnotations(
     ctx.restore();
   }
 
-  // Pass 2: Crisp ReferenceBand labels drawn ABOVE curves & reference lines (with soft knockout halo)
+  // Pass 2: Crisp ReferenceBand & ReferenceBox labels drawn ABOVE curves & reference lines (with soft knockout halo)
   if (bandLabels.length > 0) {
     ctx.save();
-    ctx.font = `600 ${theme.fontSize}px ${theme.fontFamily}`;
-    ctx.textBaseline = 'top';
-    const softHalo = withAlpha(theme.plotBackground, 0.78);
+    const defaultHalo = withAlpha(theme.plotBackground, 0.78);
+    const subFs = Math.max(9.5, theme.fontSize - 1);
     for (let i = 0; i < bandLabels.length; i++) {
       const bl = bandLabels[i];
       ctx.textAlign = bl.align;
-      drawHaloText(ctx, bl.text, snapPixel(bl.x, dpr), snapPixel(bl.y, dpr), theme.text, softHalo, 2.8);
+      ctx.textBaseline = bl.baseline;
+      const ink = bl.color ?? theme.text;
+      const halo = bl.haloColor ?? defaultHalo;
+      const x = snapPixel(bl.x, dpr);
+      const y = snapPixel(bl.y, dpr);
+      if (bl.text && bl.sublabel) {
+        if (bl.baseline === 'bottom') {
+          ctx.font = `400 ${subFs}px ${theme.fontFamily}`;
+          drawHaloText(ctx, bl.sublabel, x, y, withAlpha(ink, 0.8), halo, 2.5);
+          ctx.font = `600 ${theme.fontSize}px ${theme.fontFamily}`;
+          drawHaloText(ctx, bl.text, x, snapPixel(y - subFs - 3, dpr), ink, halo, 2.8);
+        } else if (bl.baseline === 'middle') {
+          ctx.font = `600 ${theme.fontSize}px ${theme.fontFamily}`;
+          drawHaloText(ctx, bl.text, x, snapPixel(y - subFs * 0.6, dpr), ink, halo, 2.8);
+          ctx.font = `400 ${subFs}px ${theme.fontFamily}`;
+          drawHaloText(ctx, bl.sublabel, x, snapPixel(y + theme.fontSize * 0.65, dpr), withAlpha(ink, 0.8), halo, 2.5);
+        } else {
+          ctx.font = `600 ${theme.fontSize}px ${theme.fontFamily}`;
+          drawHaloText(ctx, bl.text, x, y, ink, halo, 2.8);
+          ctx.font = `400 ${subFs}px ${theme.fontFamily}`;
+          drawHaloText(ctx, bl.sublabel, x, snapPixel(y + theme.fontSize + 3, dpr), withAlpha(ink, 0.8), halo, 2.5);
+        }
+      } else if (bl.text) {
+        ctx.font = `600 ${theme.fontSize}px ${theme.fontFamily}`;
+        drawHaloText(ctx, bl.text, x, y, ink, halo, 2.8);
+      } else if (bl.sublabel) {
+        ctx.font = `400 ${subFs}px ${theme.fontFamily}`;
+        drawHaloText(ctx, bl.sublabel, x, y, withAlpha(ink, 0.85), halo, 2.5);
+      }
     }
     ctx.restore();
   }
@@ -2834,42 +3272,82 @@ export function renderInteractionOverlay(params: InteractionOverlayParams): void
     ctx.restore();
   }
 
-  // ---- 3. Hovered Item Markers / Halos ----
+  // ---- 3. Hovered Item Markers / Halos (shape-matched to circle/diamond/square/triangle/cross) ----
   if (hover.active && hover.items.length > 0) {
     const limit = Math.min(hover.items.length, 16);
     for (let i = limit - 1; i >= 0; i--) {
       const item = hover.items[i];
       const isPrimary = hover.nearest && item.seriesId === hover.nearest.seriesId && item.index === hover.nearest.index;
       const r = isPrimary ? 5.5 : 4;
+      const shape = item.shape ?? 'circle';
 
       ctx.save();
-      ctx.beginPath();
-      ctx.arc(item.pixelX, item.pixelY, r + 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = withAlpha(item.color, isPrimary ? 0.24 : 0.14);
-      ctx.fill();
+      drawMarkerShape(ctx, item.pixelX, item.pixelY, r + 3.5, shape);
+      if (shape === 'cross') {
+        ctx.strokeStyle = withAlpha(item.color, isPrimary ? 0.32 : 0.18);
+        ctx.lineWidth = crispLineWidth(5, dpr);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = withAlpha(item.color, isPrimary ? 0.24 : 0.14);
+        ctx.fill();
+      }
 
-      ctx.beginPath();
-      ctx.arc(item.pixelX, item.pixelY, r, 0, Math.PI * 2);
-      ctx.fillStyle = item.color;
-      ctx.fill();
-      ctx.strokeStyle = theme.background;
-      ctx.lineWidth = crispLineWidth(isPrimary ? 1.8 : 1.3, dpr);
-      ctx.stroke();
+      drawMarkerShape(ctx, item.pixelX, item.pixelY, r, shape);
+      if (shape === 'cross') {
+        ctx.strokeStyle = item.color;
+        ctx.lineWidth = crispLineWidth(isPrimary ? 2.2 : 1.7, dpr);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = item.color;
+        ctx.fill();
+        ctx.strokeStyle = theme.background;
+        ctx.lineWidth = crispLineWidth(isPrimary ? 1.8 : 1.3, dpr);
+        ctx.stroke();
+      }
       ctx.restore();
     }
   }
 
-  // ---- 4. Persistent Selected Points ----
+  // ---- 4. Persistent Selected Points (shape- & boundary-clamp-matched) ----
   if (selection.points.length > 0) {
     ctx.save();
     for (let i = 0; i < selection.points.length; i++) {
       const pt = selection.points[i];
       const s = series.find((ser) => ser.id === pt.seriesId);
       const ysScale = s?.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
-      const px = isHorizontal ? xScale.forward(pt.y) : xScale.forward(pt.x);
-      const py = isHorizontal ? ysScale.forward(pt.x) : ysScale.forward(pt.y);
-      ctx.beginPath();
-      ctx.arc(px, py, 7, 0, Math.PI * 2);
+      const rawPx = isHorizontal ? xScale.forward(pt.y) : xScale.forward(pt.x);
+      const rawPy = isHorizontal ? ysScale.forward(pt.x) : ysScale.forward(pt.y);
+      let px = rawPx;
+      let py = rawPy;
+      let selShape: ScatterShape = 'circle';
+
+      if (s && s.type === 'scatter') {
+        const scCfg = s.config as ScatterSeriesConfig;
+        const clampCfg = resolveClampOutliersConfig(scCfg.clampOutliers);
+        const proj = projectScatterPoint(rawPx, rawPy, plot, clampCfg);
+        px = proj.px;
+        py = proj.py;
+        const styled = scCfg.itemStyler
+          ? scCfg.itemStyler({
+              x: pt.x,
+              y: pt.y,
+              value: pt.y,
+              index: pt.index,
+              seriesId: s.id,
+              seriesName: s.name,
+              defaultColor: s.pointColors?.[pt.index] ?? s.color,
+              meta: s.metas?.[pt.index],
+            })
+          : undefined;
+        selShape = proj.clamped
+          ? styled?.shape ?? clampCfg!.shape
+          : styled?.shape ?? s.pointShapes?.[pt.index] ?? scCfg.shape ?? 'circle';
+      } else if (s && (s.type === 'line' || s.type === 'area')) {
+        const lCfg = s.config as LineSeriesConfig | AreaSeriesConfig;
+        selShape = s.pointShapes?.[pt.index] ?? lCfg.pointShape ?? 'circle';
+      }
+
+      drawMarkerShape(ctx, px, py, 7, selShape);
       ctx.strokeStyle = theme.selectionStroke;
       ctx.lineWidth = crispLineWidth(2, dpr);
       ctx.stroke();

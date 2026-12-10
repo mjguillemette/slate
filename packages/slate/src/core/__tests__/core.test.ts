@@ -32,6 +32,8 @@ import {
   getSeriesColor,
   parseColor,
   performHitTest,
+  projectScatterPoint,
+  resolveClampOutliersConfig,
   resolveTheme,
   sliceVisibleRange,
   snapPixel,
@@ -1273,6 +1275,213 @@ describe('Regression Suite — Review Fixes', () => {
     expect(engine.getCompiledDataset().series[0].rawYs?.length).toBe(xs.length);
     const svg = engine.exportSVG();
     expect((svg.match(/<path /g) ?? []).length).toBe(2);
+    engine.dispose();
+  });
+
+  it('supports 2D ReferenceBox quadrants behind gridlines, includeInDomain, and SVG corner labels', () => {
+    const engine = new ChartEngine({
+      grid: { x: true, y: true, color: '#cccccc' },
+      annotations: [
+        {
+          id: 'q1',
+          type: 'box',
+          xMax: 1.25,
+          yMin: 1.33,
+          color: '#d1fae5',
+          opacity: 1,
+          label: 'Capable & Stable',
+          sublabel: 'SI <= 1.25',
+          labelAlign: 'top-left',
+          includeInDomain: true,
+        },
+        {
+          id: 'q4',
+          type: 'box',
+          xMin: 1.25,
+          xMax: 3.5,
+          yMin: 0.2,
+          yMax: 1.33,
+          color: '#ffe4e6',
+          opacity: 1,
+          label: 'Action Required',
+          labelAlign: 'bottom-right',
+          includeInDomain: true,
+        },
+      ],
+      series: [
+        { id: 'pts', type: 'scatter', data: [{ x: 1.0, y: 1.5 }, { x: 1.4, y: 1.1 }] },
+      ],
+    });
+
+    // includeInDomain expands both X and Y domains to cover finite ReferenceBox bounds
+    const dom = engine.getViewportSnapshot().dataDomain;
+    expect(dom.x[1]).toBeGreaterThanOrEqual(3.5);
+    expect(dom.y[0]).toBeLessThanOrEqual(0.2);
+
+    // SVG draws opaque quadrant fills strictly BEFORE gridlines, and corner labels AFTER
+    const svg = engine.exportSVG();
+    const fillIdx = svg.indexOf('#d1fae5');
+    const gridIdx = svg.indexOf('#cccccc');
+    const labelIdx = svg.indexOf('Capable &amp; Stable');
+    expect(fillIdx).toBeGreaterThan(-1);
+    expect(gridIdx).toBeGreaterThan(fillIdx);
+    expect(labelIdx).toBeGreaterThan(gridIdx);
+    expect(svg).toContain('Action Required');
+    engine.dispose();
+  });
+
+  it('supports per-point marker shapes, shaped PointAnnotation, and dynamic boundary-clamped outliers', () => {
+    const plot = { x: 60, y: 20, width: 400, height: 200 };
+    const clampCfg = resolveClampOutliersConfig({ shape: 'diamond', inset: 7 });
+    expect(clampCfg).toMatchObject({ shape: 'diamond', inset: 7 });
+
+    const inside = projectScatterPoint(200, 100, plot, clampCfg);
+    expect(inside.clamped).toBe(false);
+    expect(inside.px).toBe(200);
+    expect(inside.py).toBe(100);
+
+    const offRight = projectScatterPoint(620, 100, plot, clampCfg);
+    expect(offRight.clamped).toBe(true);
+    expect(offRight.clampedX).toBe(true);
+    expect(offRight.px).toBe(plot.x + plot.width - 7);
+    expect(offRight.py).toBe(100);
+
+    const engine = new ChartEngine({
+      xAxis: { min: 0, max: 2, domainClamp: false },
+      yAxis: { min: 0, max: 2, domainClamp: false },
+      annotations: [
+        { id: 'sel', type: 'point', x: 1.9, y: 1.2, shape: 'diamond', color: '#c83e32', label: 'Outlier' },
+      ],
+      series: [
+        {
+          id: 'spc',
+          name: 'Process',
+          type: 'scatter',
+          clampOutliers: { shape: 'diamond', inset: 7 },
+          data: [
+            { x: 1.0, y: 1.4, shape: 'square' },
+            { x: 3.4, y: 1.2 }, // off-scale right -> dynamically clamped diamond
+          ],
+        },
+      ],
+    });
+    engine.resize(560, 300);
+
+    const compiled = engine.getCompiledDataset();
+    expect(compiled.series[0].pointShapes?.[0]).toBe('square');
+
+    // Hover near right plot border hits the clamped outlier and returns TRUE unclamped x=3.4 + shape='diamond'
+    const plotRect = engine.getPlotRect();
+    const { y: yScale } = engine.getScales();
+    const edgeX = plotRect.x + plotRect.width - 7;
+    const edgeY = yScale.forward(1.2);
+    engine.updateHoverAtPixel(edgeX, edgeY);
+    const hit = engine.getHoverSnapshot().nearest;
+    expect(hit).not.toBeNull();
+    expect(hit!.index).toBe(1);
+    expect(hit!.x).toBeCloseTo(3.4, 5);
+    expect(hit!.y).toBeCloseTo(1.2, 5);
+    expect(hit!.clamped).toBe(true);
+    expect(hit!.shape).toBe('diamond');
+
+    // Zooming out to [0, 4] dynamically un-clamps the outlier back to its true coordinate!
+    engine.zoomTo({ x: [0, 4], y: [0, 2] });
+    const focused = engine.focusPoint('spc', 1);
+    expect(focused).not.toBeNull();
+    expect(focused!.clamped).toBeUndefined();
+    expect(focused!.shape).toBe('circle');
+    expect(focused!.x).toBeCloseTo(3.4, 5);
+
+    // SVG export renders diamond polygons for PointAnnotation and clamped markers, plus square for point 0
+    engine.resetZoom();
+    const svg = engine.exportSVG();
+    expect(svg).toContain('<polygon points='); // diamond shapes
+    expect(svg).toContain('<rect '); // square per-point shape
+    engine.dispose();
+  });
+
+  it('reserves outer top and right gutters for ReferenceLine labelPlacement: outside', () => {
+    const inside = new ChartEngine({
+      annotations: [
+        { id: 'lx', type: 'line', axis: 'x', value: 1.25, label: 'SI = 1.25', labelPlacement: 'inside' },
+        { id: 'ly', type: 'line', axis: 'y', value: 1.33, label: 'Ppk = 1.33', labelPlacement: 'inside' },
+      ],
+      series: [{ id: 's', type: 'scatter', data: [{ x: 1, y: 1 }, { x: 2, y: 2 }] }],
+    });
+    const outside = new ChartEngine({
+      annotations: [
+        { id: 'lx', type: 'line', axis: 'x', value: 1.25, label: 'SI = 1.25', labelPlacement: 'outside' },
+        { id: 'ly', type: 'line', axis: 'y', value: 1.33, label: 'Ppk = 1.33', labelPlacement: 'outside' },
+      ],
+      series: [{ id: 's', type: 'scatter', data: [{ x: 1, y: 1 }, { x: 2, y: 2 }] }],
+    });
+    inside.resize(600, 320);
+    outside.resize(600, 320);
+
+    // Outside-X reserves top gutter; Outside-Y reserves right gutter
+    expect(outside.getPlotRect().y).toBeGreaterThan(inside.getPlotRect().y);
+    expect(outside.getPlotRect().width).toBeLessThan(inside.getPlotRect().width);
+
+    const svg = outside.exportSVG();
+    expect(svg).toContain('SI = 1.25');
+    expect(svg).toContain('Ppk = 1.33');
+    inside.dispose();
+    outside.dispose();
+  });
+
+  it('supports WAI-ARIA keyboard point cycling, activation, and accessible DOM point listing', () => {
+    const clicked: Array<{ seriesId: string; index: number }> = [];
+    const engine = new ChartEngine({
+      a11y: {
+        tabThroughPoints: true,
+        pointLabel: (item) => `Measurement #${item.index + 1}: x=${item.x}, y=${item.y}`,
+      },
+      series: [
+        {
+          id: 's1',
+          name: 'Batch A',
+          type: 'scatter',
+          data: [
+            { x: 3, y: 30 },
+            { x: 1, y: 10 },
+            { x: 2, y: 20 },
+          ],
+        },
+        {
+          id: 's2',
+          name: 'Batch B',
+          type: 'scatter',
+          data: [{ x: 2, y: 40 }],
+        },
+      ],
+    });
+    engine.resize(500, 300);
+    engine.onPlotClick((evt) => {
+      if (evt.nearest) clicked.push({ seriesId: evt.nearest.seriesId, index: evt.nearest.index });
+    });
+
+    // Step forward starts at leftmost spatial point (x=1, index=1), then x=2 (index=2), then x=3 (index=0)
+    const first = engine.stepKeyboardFocus(1, 0);
+    expect(first?.index).toBe(1);
+    expect(engine.formatA11yPointLabel(first!)).toBe('Measurement #2: x=1, y=10');
+
+    const second = engine.stepKeyboardFocus(1, 0);
+    expect(second?.index).toBe(2);
+
+    // Switch series via deltaSeries=1
+    const nextSeries = engine.stepKeyboardFocus(0, 1);
+    expect(nextSeries?.seriesId).toBe('s2');
+
+    // Activate focused point selects it and fires onPlotClick
+    engine.activateFocusedPoint();
+    expect(engine.getSelectionSnapshot().points).toHaveLength(1);
+    expect(engine.getSelectionSnapshot().points[0].seriesId).toBe('s2');
+    expect(clicked).toEqual([{ seriesId: 's2', index: 0 }]);
+
+    // getA11yPoints returns all visible points in spatial reading order
+    const a11yPts = engine.getA11yPoints();
+    expect(a11yPts).toHaveLength(4);
+    expect(a11yPts.slice(0, 3).map((p) => p.x)).toEqual([1, 2, 3]);
     engine.dispose();
   });
 });

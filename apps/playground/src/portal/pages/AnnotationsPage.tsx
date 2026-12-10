@@ -19,9 +19,10 @@ import { ApiTable, DocExample, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
 
 const ANN_API_ROWS: readonly ApiRow[] = [
-  { name: '<ReferenceLine>', type: '{ axis, value, label?, showLabel?, includeInDomain?, labelPosition?, color?, lineWidth?, lineDash?, yAxisId? }', defaultValue: '—', description: 'Crisp DPR-snapped horizontal or vertical reference threshold with optional badge (showLabel) and axis auto-domain expansion (includeInDomain).' },
-  { name: '<ReferenceBand>', type: '{ axis, from, to, label?, showLabel?, includeInDomain?, color?, opacity?, borderColor?, yAxisId? }', defaultValue: '—', description: 'Shaded background envelope drawn behind gridlines/data with optional axis domain inclusion.' },
-  { name: '<PointAnnotation>', type: '{ x, y, label?, sublabel?, showLabel?, color?, radius?, yAxisId? }', defaultValue: '—', description: 'Haloed data-space dot marker with a two-line editorial callout box.' },
+  { name: '<ReferenceLine>', type: '{ axis, value, label?, showLabel?, labelPosition?, labelPlacement?, includeInDomain?, color?, lineWidth?, lineDash?, yAxisId? }', defaultValue: 'labelPlacement: inside', description: 'Crisp DPR-snapped horizontal or vertical reference threshold with inside-plot or outer top/right gutter badge placement (labelPlacement="outside") and optional axis auto-domain expansion (includeInDomain).' },
+  { name: '<ReferenceBand>', type: '{ axis, from, to, label?, showLabel?, includeInDomain?, color?, opacity?, borderColor?, yAxisId? }', defaultValue: '—', description: '1D shaded background strip drawn behind gridlines & data with optional axis domain inclusion.' },
+  { name: '<ReferenceBox>', type: '{ xMin?, xMax?, yMin?, yMax?, color?, opacity?, borderColor?, borderWidth?, borderDash?, label?, sublabel?, labelAlign?, labelColor?, includeInDomain?, yAxisId? }', defaultValue: 'opacity: 0.14', description: '2D quadrant / box region drawn strictly BEHIND gridlines (supports opacity={1} opaque pastel quadrants) with corner/center labels on the foreground layer.' },
+  { name: '<PointAnnotation>', type: '{ x, y, shape?, label?, sublabel?, showLabel?, color?, radius?, yAxisId? }', defaultValue: "shape: 'circle'", description: 'Haloed data-space marker (circle, diamond, square, triangle, cross) with a two-line editorial callout box.' },
   { name: '<TextAnnotation>', type: '{ x, y, text, color?, backgroundColor?, borderColor?, fontSize?, align?, offsetX?, offsetY? }', defaultValue: '—', description: 'Canvas-rendered text note included natively in PNG and SVG exports.' },
   { name: '<CustomAnnotation>', type: '{ x, y, anchor?, clipToPlot?, draggable?, onDrag?, onDragEnd?, children }', defaultValue: '—', description: 'Renders arbitrary interactive React JSX anchored to data-space coordinates with drag support.' },
   { name: 'useAnnotations()', type: '{ annotations, addAnnotation, updateAnnotation, removeAnnotation, setAnnotations, clearAnnotations }', defaultValue: '—', description: 'Fine-grained hook for imperative CRUD over chart annotations (persisted in ChartSavedState JSON).' },
@@ -199,7 +200,7 @@ export function AnnotationsPage({
       <section id="ann-click" className="doc-section">
         <h2 className="doc-h2">Click-to-Annotate &amp; Imperative CRUD</h2>
         <p className="doc-p">
-          Canvas annotations (<code>ReferenceLine</code>, <code>ReferenceBand</code>, <code>PointAnnotation</code>, <code>TextAnnotation</code>) are rendered natively on the DPR-snapped canvas and included automatically in both PNG and Vector SVG exports. Imperative annotations added via <code>useAnnotations().addAnnotation()</code> are also automatically serialized inside <code>ChartSavedState</code> JSON snapshots and tracked by Undo/Redo.
+          Canvas annotations (<code>ReferenceLine</code>, <code>ReferenceBand</code>, <code>ReferenceBox</code>, <code>PointAnnotation</code>, <code>TextAnnotation</code>) are rendered natively on the DPR-snapped canvas and included automatically in both PNG and Vector SVG exports. Opaque <code>ReferenceBox</code> quadrants render strictly behind gridlines, while <code>ReferenceLine labelPlacement="outside"</code> places threshold pills neatly in the top or right outer margin. Imperative annotations added via <code>useAnnotations().addAnnotation()</code> are automatically serialized inside <code>ChartSavedState</code> JSON snapshots and tracked by Undo/Redo.
         </p>
       </section>
 

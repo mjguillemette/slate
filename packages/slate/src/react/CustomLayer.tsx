@@ -4,8 +4,15 @@ import { useChartEngine } from './context.js';
 
 export interface CustomLayerProps {
   id?: string;
-  /** Which pass of the rendering pipeline to draw into (before-data & after-data also render in high-DPI PNG exports!) */
-  zOrder?: 'before-data' | 'after-data' | 'overlay';
+  /**
+   * Which pass of the rendering pipeline to draw into:
+   * - `'before-grid'`: strictly behind gridlines & data (ideal for opaque pastel quadrants/zones)
+   * - `'before-data'`: above gridlines, behind series marks
+   * - `'after-data'`: above series marks
+   * - `'overlay'`: fast interaction overlay canvas
+   * Layers with `'before-grid'`, `'before-data'`, or `'after-data'` render natively in high-DPI PNG exports.
+   */
+  zOrder?: 'before-grid' | 'before-data' | 'after-data' | 'overlay';
   render: (
     ctx: PluginDrawContext & { hover?: HoverState; selection?: SelectionState }
   ) => void;
@@ -13,8 +20,8 @@ export interface CustomLayerProps {
 
 /**
  * Declarative custom Canvas 2D drawing layer inside `<Chart>` or `<ChartCanvas>`.
- * Ideal for error bars, confidence ribbons, regression trendlines, custom regions, or overlays.
- * Layers with `zOrder="before-data"` or `"after-data"` automatically render natively in high-DPI PNG exports.
+ * Ideal for opaque background quadrants (`before-grid`), confidence ribbons (`before-data`),
+ * error bars/trendlines (`after-data`), or live interaction overlays (`overlay`).
  */
 export function CustomLayer({ id, zOrder = 'after-data', render }: CustomLayerProps) {
   const engine = useChartEngine();
@@ -26,6 +33,7 @@ export function CustomLayer({ id, zOrder = 'after-data', render }: CustomLayerPr
   useEffect(() => {
     const plugin: ChartPlugin = {
       id: pluginId,
+      beforeGrid: zOrder === 'before-grid' ? (ctx) => renderRef.current(ctx) : undefined,
       beforeData: zOrder === 'before-data' ? (ctx) => renderRef.current(ctx) : undefined,
       afterData: zOrder === 'after-data' ? (ctx) => renderRef.current(ctx) : undefined,
       afterOverlay: zOrder === 'overlay' ? (ctx) => renderRef.current(ctx) : undefined,

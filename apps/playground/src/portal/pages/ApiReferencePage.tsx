@@ -3,12 +3,12 @@ import { ApiTable, DocPage, type ApiRow } from '../components';
 import type { PageId } from '../navigation';
 
 const COMPONENT_ROWS: readonly ApiRow[] = [
-  { name: '<Chart>', type: 'ChartProps (ChartConfig + width, height, syncGroup, onPlotClick, onContextMenu, engineRef)', defaultValue: 'height: 380', description: 'All-in-one wrapper combining ChartProvider + ChartCanvas (supports live title/subtitle, visibility/onVisibilityChange).' },
-  { name: '<ChartProvider>', type: 'ChartProviderProps (ChartConfig + engine?, syncGroup?)', defaultValue: '—', description: 'Provides ChartEngine via React context for custom layouts, controlled visibility, and live canvas headers.' },
-  { name: '<ChartCanvas>', type: '{ width?, height?, className?, style?, ariaLabel?, onPlotClick?, onContextMenu?, children? }', defaultValue: '100% × 380', description: 'Renders the 4 layered canvases with ResizeObserver devicePixelContentBox crispness.' },
-  { name: '<LineSeries>', type: 'LineSeriesProps', defaultValue: 'curve: linear', description: 'Line chart with monotone/natural/catmull-rom/cardinal/basis/step splines, Savitzky-Golay/Gaussian/LOESS smoothing, hollow markers, dataLabels & M4/LTTB.' },
+  { name: '<Chart>', type: 'ChartProps (ChartConfig + width, height, aspectRatio, syncGroup, onPlotClick, onContextMenu, engineRef)', defaultValue: 'height: 380', description: 'All-in-one wrapper combining ChartProvider + ChartCanvas (supports aspectRatio proportional sizing, a11y keyboard navigation, live title/subtitle, and controlled visibility).' },
+  { name: '<ChartProvider>', type: 'ChartProviderProps (ChartConfig + engine?, syncGroup?)', defaultValue: '—', description: 'Provides ChartEngine via React context for custom layouts, a11y config, controlled visibility, and live canvas headers.' },
+  { name: '<ChartCanvas>', type: '{ width?, height?, aspectRatio?, className?, style?, ariaLabel?, onPlotClick?, onContextMenu?, children? }', defaultValue: '100% × 380 (or auto w/ aspectRatio)', description: 'Renders the 4 layered canvases with ResizeObserver devicePixelContentBox crispness, proportional aspectRatio, ARIA live region, and optional per-point Tab buttons.' },
+  { name: '<LineSeries>', type: 'LineSeriesProps', defaultValue: 'curve: linear', description: 'Line chart with monotone/natural/catmull-rom/cardinal/basis/step splines, Savitzky-Golay/Gaussian/LOESS smoothing, per-point marker shapes, dataLabels & M4/LTTB.' },
   { name: '<AreaSeries>', type: 'AreaSeriesProps', defaultValue: 'fillOpacity: 0.25', description: 'Filled area, stacked/100% composition, and zero-boilerplate y0 range-area envelope bands (strokeEdge).' },
-  { name: '<ScatterSeries>', type: 'ScatterSeriesProps', defaultValue: 'shape: circle', description: 'Multi-shape scatter & bubble chart with CSR spatial index & itemStyler.' },
+  { name: '<ScatterSeries>', type: 'ScatterSeriesProps', defaultValue: 'shape: circle', description: 'Multi-shape scatter & bubble chart with per-point shapes (data.shape / itemStyler.shape), dynamic clampOutliers boundary diamonds, and CSR spatial index.' },
   { name: '<BarSeries>', type: 'BarSeriesProps', defaultValue: 'vertical', description: 'Grouped, stacked, 100%, horizontal, and diverging +/- bars with dataLabels & itemStyler.' },
   { name: '<HistogramSeries>', type: 'HistogramSeriesProps', defaultValue: 'binMethod: auto', description: 'Raw auto-binned OR pre-aggregated server bins ({ x0, x1, count }) with stacking, density, probability & tooltips.' },
   { name: '<BoxPlotSeries>', type: 'BoxPlotSeriesProps', defaultValue: 'tukey 1.5×IQR', description: 'Tukey, percentile, and min–max box plots with notches, mean diamond & outlier hit-test.' },
@@ -18,10 +18,11 @@ const COMPONENT_ROWS: readonly ApiRow[] = [
   { name: '<Legend>', type: 'LegendProps (orientation, showHoverValues, swatchShape, columns, searchable, renderItem)', defaultValue: 'horizontal', description: 'Toggle, solo, dim, controlled visibility sync, live hover values, and automatic 10k-series virtualization.' },
   { name: '<ColorScaleLegend>', type: '{ title?, minLabel, midLabel?, maxLabel, colors, width? }', defaultValue: 'width: 200', description: 'Editorial continuous color gradient ramp legend.' },
   { name: '<ChartToolbar>', type: '{ showModeToggle?, showHistory?, showExport?, exportFilename?, exportOptions?, extraActions? }', defaultValue: 'all true', description: 'Swiss-style pan/box-zoom/brush, zoom +/-/reset, undo/redo & PNG/SVG/CSV toolbar.' },
-  { name: '<ReferenceLine> / <ReferenceBand>', type: 'AnnotationProps (+ includeInDomain?, showLabel?)', defaultValue: '—', description: 'Declarative threshold rules and shaded envelopes with optional axis auto-domain expansion and label toggle.' },
-  { name: '<PointAnnotation> / <TextAnnotation>', type: 'AnnotationProps', defaultValue: '—', description: 'Canvas-rendered point callouts and data-space text badges (exported in PNG/SVG).' },
+  { name: '<ReferenceLine> / <ReferenceBand>', type: 'AnnotationProps (+ labelPlacement?, includeInDomain?, showLabel?)', defaultValue: '—', description: 'Declarative threshold rules (with inside or outside top/right gutter badges) and 1D shaded envelopes with optional axis domain expansion.' },
+  { name: '<ReferenceBox>', type: 'ReferenceBoxProps (xMin?, xMax?, yMin?, yMax?, color?, opacity?, label?, sublabel?, labelAlign?, includeInDomain?)', defaultValue: 'opacity: 0.14', description: '2D quadrant / box region rendered strictly behind gridlines (supports opaque pastel fills) with corner/center foreground labels.' },
+  { name: '<PointAnnotation> / <TextAnnotation>', type: 'AnnotationProps (+ shape? on PointAnnotation)', defaultValue: '—', description: 'Canvas-rendered shape-matched point callouts (circle/diamond/square/triangle/cross) and data-space text badges (exported in PNG/SVG).' },
   { name: '<CustomAnnotation>', type: '{ x, y, anchor?, clipToPlot?, draggable?, onDrag?, onDragEnd?, children }', defaultValue: '—', description: 'Data-space anchored interactive React JSX overlay with drag repositioning.' },
-  { name: '<CustomLayer>', type: "{ id?, zOrder?: 'before-data' | 'after-data' | 'overlay', render }", defaultValue: 'after-data', description: 'Declarative Canvas 2D drawing hook bridging into ChartPlugin.' },
+  { name: '<CustomLayer>', type: "{ id?, zOrder?: 'before-grid' | 'before-data' | 'after-data' | 'overlay', render }", defaultValue: 'after-data', description: 'Declarative Canvas 2D drawing hook bridging into ChartPlugin (before-grid renders strictly behind gridlines).' },
 ];
 
 const HOOK_ROWS: readonly ApiRow[] = [
@@ -52,7 +53,8 @@ const ENGINE_ROWS: readonly ApiRow[] = [
   { name: 'engine.toggleSeries / soloSeries / highlightSeries / setSeriesOverride', type: 'void', defaultValue: '—', description: 'Fast-path visibility and GPU style-texture emphasis controls.' },
   { name: 'engine.exportImage / exportSVG / exportCSV', type: 'Promise<ImageExportResult> | string', defaultValue: '—', description: 'Native print-resolution raster, vector SVG, and CSV generators.' },
   { name: 'engine.exportState / importState / undo / redo', type: 'ChartSavedState | boolean', defaultValue: '—', description: 'ChartSavedState v1 serialization and 50-step history management.' },
-  { name: 'engine.use(plugin)', type: '() => void', defaultValue: '—', description: 'Registers a ChartPlugin and returns an unregister cleanup function.' },
+  { name: 'engine.use(plugin)', type: '() => void', defaultValue: '—', description: 'Registers a ChartPlugin (beforeGrid, beforeData, afterData, afterOverlay) and returns an unregister cleanup function.' },
+  { name: 'engine.focusPoint / stepKeyboardFocus / activateFocusedPoint / getA11yPoints', type: 'A11y navigation API', defaultValue: '—', description: 'Programmatic WAI-ARIA keyboard point stepping, selection activation, and reading-order accessible point extraction.' },
 ];
 
 const UTILITY_ROWS: readonly ApiRow[] = [

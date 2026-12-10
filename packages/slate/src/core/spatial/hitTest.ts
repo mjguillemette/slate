@@ -1,11 +1,16 @@
 import type { Scale } from '../math/scales.js';
 import { lowerBound } from '../math/stats.js';
+import { projectScatterPoint, resolveClampOutliersConfig } from '../render/canvasRenderer.js';
 import type {
+  AreaSeriesConfig,
   BarSeriesConfig,
   BoxPlotSeriesConfig,
   CompiledSeries,
   HoverItem,
+  LineSeriesConfig,
   PlotRect,
+  ScatterSeriesConfig,
+  ScatterShape,
   TooltipMode,
 } from '../types.js';
 
@@ -341,11 +346,14 @@ export function performHitTest(
     }
   };
 
-  // ---- 1. Fast Spatial Grid Hit-Test for Scatter Series ----
+  // ---- 1. Fast Spatial Grid Hit-Test for Unclamped Scatter Series ----
   if (scatterGrid && scatterGrid.count > 0) {
     const visitScatter = (sIdx: number, pIdx: number) => {
       const s = series[sIdx];
       if (!s || !s.visible) return;
+      const scCfg = s.config as ScatterSeriesConfig;
+      // Clamped-outlier scatter series are hit-tested via projected edge coords in pass 1b
+      if (resolveClampOutliersConfig(scCfg.clampOutliers)) return;
       const ys = s.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
       const x = s.xs[pIdx];
       const y = s.ys[pIdx];
@@ -358,12 +366,27 @@ export function performHitTest(
       if (accept) {
         const dist = mode === 'x' ? Math.abs(dy) : Math.sqrt(dSq);
         const metricSq = mode === 'x' ? dy * dy : dSq;
+        const baseColor = s.pointColors?.[pIdx] ?? s.color;
+        const styled = scCfg.itemStyler
+          ? scCfg.itemStyler({
+              x,
+              y,
+              value: y,
+              index: pIdx,
+              seriesId: s.id,
+              seriesName: s.name,
+              defaultColor: baseColor,
+              meta: s.metas?.[pIdx],
+            })
+          : undefined;
+        const ptShape: ScatterShape = styled?.shape ?? s.pointShapes?.[pIdx] ?? scCfg.shape ?? 'circle';
         considerItem(
           {
             seriesId: s.id,
             seriesName: s.name,
             seriesType: s.type,
-            color: s.pointColors?.[pIdx] ?? s.color,
+            color: styled?.color ?? baseColor,
+            shape: ptShape,
             index: pIdx,
             x,
             y,
@@ -398,6 +421,71 @@ export function performHitTest(
         mode === 'x' ? yRightDomMax : yRMaxTol,
         visitScatter,
         'right'
+      );
+    }
+  }
+
+  // ---- 1b. Boundary-Clamped Scatter Series (hits clamped diamonds at plot edge while returning true x/y) ----
+  for (let sIdx = 0; sIdx < series.length; sIdx++) {
+    const s = series[sIdx];
+    if (!s.visible || s.type !== 'scatter') continue;
+    const scCfg = s.config as ScatterSeriesConfig;
+    const clampCfg = resolveClampOutliersConfig(scCfg.clampOutliers);
+    if (!clampCfg) continue;
+
+    const ys = s.yAxisId === 'right' && yRightScale ? yRightScale : yScale;
+    const n = s.pointCount;
+    for (let pIdx = 0; pIdx < n; pIdx++) {
+      const x = s.xs[pIdx];
+      const y = s.ys[pIdx];
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const rawPx = xScale.forward(x);
+      const rawPy = ys.forward(y);
+      const proj = projectScatterPoint(rawPx, rawPy, plot, clampCfg);
+      const dx = proj.px - pointerX;
+      const dy = proj.py - pointerY;
+      const dSq = dx * dx + dy * dy;
+      const accept = mode === 'x' ? Math.abs(dx) <= maxRadius : dSq <= maxRadiusSq;
+      if (!accept) continue;
+
+      const dist = mode === 'x' ? Math.abs(dy) : Math.sqrt(dSq);
+      const metricSq = mode === 'x' ? dy * dy : dSq;
+      const baseColor = s.pointColors?.[pIdx] ?? s.color;
+      const styled = scCfg.itemStyler
+        ? scCfg.itemStyler({
+            x,
+            y,
+            value: y,
+            index: pIdx,
+            seriesId: s.id,
+            seriesName: s.name,
+            defaultColor: baseColor,
+            meta: s.metas?.[pIdx],
+          })
+        : undefined;
+      const ptShape: ScatterShape = proj.clamped
+        ? styled?.shape ?? clampCfg.shape
+        : styled?.shape ?? s.pointShapes?.[pIdx] ?? scCfg.shape ?? 'circle';
+      const ptColor = styled?.color ?? (proj.clamped && clampCfg.color ? clampCfg.color : baseColor);
+
+      considerItem(
+        {
+          seriesId: s.id,
+          seriesName: s.name,
+          seriesType: s.type,
+          color: ptColor,
+          shape: ptShape,
+          clamped: proj.clamped,
+          index: pIdx,
+          x,
+          y,
+          xLabel: xScale.format(x),
+          pixelX: proj.px,
+          pixelY: proj.py,
+          distance: dist,
+          meta: s.metas ? s.metas[pIdx] : undefined,
+        },
+        metricSq
       );
     }
   }
@@ -515,12 +603,15 @@ export function performHitTest(
           if (metricDistSq >= bestDistSq && !canEnterTopK(dist)) {
             totalMatched++;
           } else {
+            const laCfg = s.config as LineSeriesConfig | AreaSeriesConfig;
+            const ptShape = s.pointShapes?.[bestIdx] ?? laCfg.pointShape;
             considerItem(
               {
                 seriesId: s.id,
                 seriesName: s.name,
                 seriesType: s.type,
-                color: s.color,
+                color: s.pointColors?.[bestIdx] ?? s.color,
+                shape: ptShape,
                 index: bestIdx,
                 x,
                 y,

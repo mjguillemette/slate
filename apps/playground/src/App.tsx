@@ -178,7 +178,7 @@ export function App() {
           <button type="button" className="portal-brand" onClick={() => navigate('overview')}>
             <span className="brand-wordmark">SLATE</span>
             <span className="brand-docs-tag">DOCS</span>
-            <span className="brand-version">v0.2</span>
+            <span className="brand-version">v0.3</span>
           </button>
 
           <nav className="portal-top-nav" aria-label="Primary documentation sections">

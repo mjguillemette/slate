@@ -30,7 +30,7 @@ const PLUGIN_API_ROWS: readonly ApiRow[] = [
   { name: 'createErrorBarsPlugin(opts)', type: 'ChartPlugin', defaultValue: '—', description: 'DPR-snapped scientific error bars with horizontal end caps (vertical & horizontal charts).' },
   { name: 'createConfidenceBandPlugin(opts)', type: 'ChartPlugin', defaultValue: '—', description: 'Lower/upper confidence interval ribbon rendered behind data marks, splitting cleanly on NaN gaps.' },
   { name: 'computeMovingAverage / computeEMA / computeRollingStats', type: 'Math utilities', defaultValue: '—', description: 'O(N) zero-dependency analytical helpers returning columnar Float64Arrays ready for series or bands.' },
-  { name: '<CustomLayer zOrder render />', type: "'before-data' | 'after-data' | 'overlay'", defaultValue: "'after-data'", description: 'Declarative React bridge into ChartPlugin lifecycle hooks (before-data & after-data export natively in PNG).' },
+  { name: '<CustomLayer zOrder render />', type: "'before-grid' | 'before-data' | 'after-data' | 'overlay'", defaultValue: "'after-data'", description: 'Declarative React bridge into ChartPlugin hooks: before-grid draws behind gridlines (ideal for opaque quadrant fills), before-data draws above gridlines & behind marks, after-data draws above marks, and overlay draws on the interactive canvas.' },
 ];
 
 export function PluginsCustomLayerPage({
@@ -266,7 +266,7 @@ const plugins = [
           code={`<Chart height={320}>
   <LineSeries id="signal" data={data} />
   <CustomLayer
-    zOrder="overlay" // 'before-data' | 'after-data' | 'overlay'
+    zOrder="overlay" // 'before-grid' | 'before-data' | 'after-data' | 'overlay'
     render={({ ctx, hover, plot, theme, dpr }) => {
       if (!hover.active || !hover.nearest) return;
       ctx.fillStyle = theme.text;

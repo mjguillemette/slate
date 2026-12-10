@@ -37,7 +37,43 @@ export interface TooltipProps {
   style?: React.CSSProperties;
 }
 
-function SeriesSwatch({ color, type }: { color: string; type: HoverItem['seriesType'] }) {
+function SeriesSwatch({
+  color,
+  type,
+  shape,
+}: {
+  color: string;
+  type: HoverItem['seriesType'];
+  shape?: HoverItem['shape'];
+}) {
+  if (shape === 'diamond') {
+    return (
+      <span
+        style={{
+          width: 7,
+          height: 7,
+          background: color,
+          transform: 'rotate(45deg)',
+          display: 'inline-block',
+          flexShrink: 0,
+        }}
+      />
+    );
+  }
+  if (shape === 'circle' || (type === 'scatter' && !shape)) {
+    return (
+      <span
+        style={{
+          width: 7,
+          height: 7,
+          borderRadius: '50%',
+          background: color,
+          display: 'inline-block',
+          flexShrink: 0,
+        }}
+      />
+    );
+  }
   if (type === 'line') {
     return (
       <span
@@ -276,22 +312,40 @@ function DefaultTooltipContent({
         }}
       >
         <span style={{ fontFamily: theme.monoFontFamily, fontWeight: 600 }}>{header}</span>
-        {ctx.pinned && (
-          <button
-            type="button"
-            onClick={ctx.unpin}
-            style={{
-              border: 'none',
-              background: 'transparent',
-              color: theme.textMuted,
-              cursor: 'pointer',
-              fontSize: 11,
-              padding: 0,
-            }}
-          >
-            ✕
-          </button>
-        )}
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {primary.clamped && (
+            <span
+              style={{
+                fontSize: 9,
+                letterSpacing: '0.07em',
+                textTransform: 'uppercase',
+                padding: '1px 5px',
+                border: `1px solid ${primary.color}`,
+                color: primary.color,
+                fontFamily: theme.monoFontFamily,
+                fontWeight: 700,
+              }}
+            >
+              ↗ Off-scale
+            </span>
+          )}
+          {ctx.pinned && (
+            <button
+              type="button"
+              onClick={ctx.unpin}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                color: theme.textMuted,
+                cursor: 'pointer',
+                fontSize: 11,
+                padding: 0,
+              }}
+            >
+              ✕
+            </button>
+          )}
+        </span>
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         {shown.map((item) => (
@@ -316,7 +370,7 @@ function DefaultTooltipContent({
                 maxWidth: 185,
               }}
             >
-              <SeriesSwatch color={item.color} type={item.seriesType} />
+              <SeriesSwatch color={item.color} type={item.seriesType} shape={item.shape} />
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.seriesName}</span>
             </span>
             <span style={{ ...numStyle, fontWeight: 600, flexShrink: 0 }}>
